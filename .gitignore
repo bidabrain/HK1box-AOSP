@@ -1,0 +1,6 @@
+rom/
+out/
+*.img
+*.PARTITION
+*.raw
+*.simg
