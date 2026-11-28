@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp adaptive icon foreground: a remote with a d-pad ring and an IR beam. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- remote body -->
+    <path
+        android:fillColor="#2A2F3A"
+        android:pathData="M42,36 h24 a8,8 0 0 1 8,8 v32 a8,8 0 0 1 -8,8 h-24 a8,8 0 0 1 -8,-8 v-32 a8,8 0 0 1 8,-8 z" />
+    <!-- d-pad ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DD3C0"
+        android:strokeWidth="3"
+        android:pathData="M54,47 m-9,0 a9,9 0 1 0 18,0 a9,9 0 1 0 -18,0" />
+    <!-- ok dot -->
+    <path
+        android:fillColor="#7DD3C0"
+        android:pathData="M54,47 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0" />
+    <!-- buttons -->
+    <path
+        android:fillColor="#8A93A6"
+        android:pathData="M44,64 h6 v4 h-6 z M51,64 h6 v4 h-6 z M58,64 h6 v4 h-6 z M44,71 h20 v4 h-20 z" />
+    <!-- IR beam -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DD3C0"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.5"
+        android:pathData="M47,30 q7,-6 14,0 M43,25 q11,-9 22,0" />
+</vector>
