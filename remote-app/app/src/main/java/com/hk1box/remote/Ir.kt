@@ -44,25 +44,31 @@ object Nec {
     }
 }
 
-/** Remote table "amlogic-remote-2" (NEC custom code 0xfe01) from the HK1 Box vendor/etc/remote.tab2. */
+/**
+ * Remote map "amlogic-remote-2" (NEC custom code 0xfe01) as loaded by the driver from the DTB
+ * (custom_maps). The vendor/etc/remote.tab2 file has different codes but is never loaded:
+ * the remotecfg service for it is commented out in init.amlogic.rc.
+ */
 object Hk1Codes {
     const val CUSTOM = 0xfe01
 
-    const val POWER = 0x10
-    const val MUTE = 0x17
-    const val UP = 0x19
-    const val DOWN = 0x1a
-    const val LEFT = 0x1b
-    const val RIGHT = 0x1c
-    const val OK = 0x1d
-    const val BACK = 0x43
-    const val HOME = 0x11
-    const val MENU = 0x15
-    const val VOL_UP = 0x0e
-    const val VOL_DOWN = 0x0f
+    const val POWER = 0x40    // KEY_POWER
+    const val MUTE = 0x41     // KEY_MUTE
+    const val UP = 0x16       // KEY_UP
+    const val DOWN = 0x1a     // KEY_DOWN
+    const val LEFT = 0x51     // KEY_LEFT
+    const val RIGHT = 0x50    // KEY_RIGHT
+    const val OK = 0x13       // KEY_ENTER -> DPAD_CENTER
+    const val BACK = 0x19     // KEY_BACK
+    const val HOME = 0x11     // KEY_HOME
+    const val MENU = 0x4c     // KEY_MENU
+    const val VOL_UP = 0x18   // KEY_VOLUMEUP
+    const val VOL_DOWN = 0x10 // KEY_VOLUMEDOWN
 
-    /** Digit n (0..9) -> command; 1..9 are 0x01..0x09 and 0 is 0x0a. */
-    fun digit(n: Int): Int = if (n == 0) 0x0a else n
+    private val DIGITS = intArrayOf(0x01, 0x4e, 0x0d, 0x0c, 0x4a, 0x09, 0x08, 0x46, 0x05, 0x04)
+
+    /** Digit n (0..9) -> command. */
+    fun digit(n: Int): Int = DIGITS[n]
 }
 
 /** Sends frames on one background thread; holding a key resends the frame after a short delay. */
