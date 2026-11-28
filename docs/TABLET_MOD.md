@@ -13,12 +13,13 @@
 
 原包里本来就有、不需要改的：`ro.sf.lcd_density=240`（1080p 时 smallest width 720dp）、`qemu.hw.mainkeys=0`（导航栏）、`tablet_core_hardware.xml`（平板特性，无 leanback）、手机版 Settings 和 SystemUI。
 
-其他 26 项（bootloader、DTB、boot、recovery、vendor、odm、product、logo、vbmeta 等）与原包逐字节相同。vbmeta flags=2（关闭校验），fstab 里没有 verify 标志，所以改 system 不会触发 dm-verity。
+除了 system 和 vendor（及它们的 VERIFY 校验项），其余各项（bootloader、DTB、boot、recovery、odm、product、logo、vbmeta 等）与原包逐字节相同。vbmeta flags=2（关闭校验），fstab 里没有 verify 标志，所以改 system/vendor 不会触发 dm-verity。
 
 ## 构建校验
 - `aml_repack.py` 不替换任何项时，能逐字节重建原包（含头部 CRC），说明打包格式还原正确
 - system 镜像改完后用 `e2fsck -fn` 检查通过；与原版相比只差 13 个块，且都在原 sparse 的 RAW 区间内
-- 把新包重新解包：除了 system，其他 26 项与原包一致；system 还原后与修改后的镜像相同；VERIFY 的 sha1 和头部 CRC 都正确
+- vendor 改完后同样用 `e2fsck -fn` 检查通过（新 build.prop 有 1 个块落在原包跳过的区域，已作为数据写入）
+- 把新包重新解包：除了 system、vendor 及其 VERIFY，其余各项与原包一致；这两个分区还原后与修改后的镜像相同；VERIFY 的 sha1 和头部 CRC 都正确
 
 ## 刷机（⚠️ 会清空 eMMC，由你自己操作）
 1. 先确认手里有原厂固件或原版 SlimBOX 线刷包，以及 USB Burning Tool 能识别盒子（救砖路径）
