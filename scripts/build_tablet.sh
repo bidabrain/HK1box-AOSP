@@ -59,6 +59,15 @@ sed -e 's/^ro\.media\.camera_usb\.faceback=.*/ro.media.camera_usb.faceback=true/
     "$WORK/vendor.build.prop.orig" > "$WORK/vendor.build.prop"
 grep -q '^ro.media.camera_usb.faceback=true$' "$WORK/vendor.build.prop"
 printf 'u:object_r:vendor_file:s0\0' > "$WORK/selinux_vendor_file.bin"
+
+echo "== vendor: show status/navigation bars on first boot"
+wsl_run "/usr/sbin/debugfs -R 'cat /bin/factoryreset.sh' '$VEN_W' 2>/dev/null" > "$WORK/factoryreset.sh.orig"
+sed -e 's/^settings put system hide_bar_status 1$/settings put system hide_bar_status 0/' \
+    -e 's/^settings put system hide_nav_bar_status 1$/settings put system hide_nav_bar_status 0/' \
+    "$WORK/factoryreset.sh.orig" > "$WORK/factoryreset.sh"
+grep -q '^settings put system hide_bar_status 0$' "$WORK/factoryreset.sh"
+grep -q '^settings put system hide_nav_bar_status 0$' "$WORK/factoryreset.sh"
+
 cat > "$WORK/vendor.cmds" <<EOF
 rm /build.prop
 write $(to_wsl "$WORK/vendor.build.prop") /build.prop
@@ -67,6 +76,13 @@ set_inode_field /build.prop uid 0
 set_inode_field /build.prop gid 0
 set_inode_field /build.prop flags 0x80080
 ea_set -f $(to_wsl "$WORK/selinux_vendor_file.bin") /build.prop security.selinux
+rm /bin/factoryreset.sh
+write $(to_wsl "$WORK/factoryreset.sh") /bin/factoryreset.sh
+set_inode_field /bin/factoryreset.sh mode 0100755
+set_inode_field /bin/factoryreset.sh uid 0
+set_inode_field /bin/factoryreset.sh gid 2000
+set_inode_field /bin/factoryreset.sh flags 0x80080
+ea_set -f $(to_wsl "$WORK/selinux_vendor_file.bin") /bin/factoryreset.sh security.selinux
 EOF
 wsl_run "/usr/sbin/debugfs -w -f '$(to_wsl "$WORK/vendor.cmds")' '$VEN_W' >/dev/null 2>&1"
 

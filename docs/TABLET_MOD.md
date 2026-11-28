@@ -1,6 +1,6 @@
 # HK1 Box 平板版固件（基于 SlimBOX AOSP 9.20）
 
-产物：`out/hk1box_slimbox_aosp9.20_tablet.img`（USB Burning Tool 线刷包，1,430,568,464 字节，不进 git）
+产物：`out/hk1box_slimbox_aosp9.20_tablet.img`（USB Burning Tool 线刷包，1,430,576,668 字节，不进 git）
 构建：在 Git Bash 里运行 `bash scripts/build_tablet.sh`，原包默认放在 `rom/img/sbx_hk1_box_aosp_9_20.img`
 
 ## 改了什么（只动了 system 和 vendor 分区）
@@ -9,6 +9,7 @@
 | `ro.build.characteristics` | `mbx,nosdcard` | `tablet` | 系统和 App 把设备识别为平板 |
 | `ro.product.version` | `slimBOXtv AOSP 9.20` | `… tablet-mod` | 标记改版 |
 | vendor `ro.media.camera_usb.faceback` | `false`（USB 摄像头当前置） | `true` | USB 摄像头当后置，方便微信扫一扫等默认找后置摄像头的 App |
+| vendor `/bin/factoryreset.sh`（SBX 首次开机脚本） | `hide_bar_status 1`、`hide_nav_bar_status 1` | 都改成 `0` | 刷机后第一次开机就显示状态栏和导航栏 |
 | 删除 `/system/priv-app/SBXlauncher_9` | SBX 电视桌面（`com.android.sbxtv`） | — | 让 ROM 自带的 Launcher3（`Recents_9`，`com.android.launcher3`）成为默认桌面 |
 
 原包里本来就有、不需要改的：`ro.sf.lcd_density=240`（1080p 时 smallest width 720dp）、`qemu.hw.mainkeys=0`（导航栏）、`tablet_core_hardware.xml`（平板特性，无 leanback）、手机版 Settings 和 SystemUI。
@@ -42,7 +43,7 @@ adb shell settings put system hide_nav_bar_status 0
 adb reboot   # SystemUI 是常驻进程，要重启才会重新读取
 ```
 重启后底部导航栏有：电源、截图/分屏、音量 -、返回、主页、多任务、音量 +；顶部状态栏有时间和 Wi-Fi。
-这两个值存在 `/data` 里，重启后保留，但重新刷机后会变回 1。
+这两个值存在 `/data` 里。原版固件由 SBX 首次开机脚本 `vendor/bin/factoryreset.sh` 设成 1；从 2026-11-29 这版平板固件起，构建脚本已把它改成 0，刷机后默认就显示。
 
 注意：不要对 SystemUI 执行 `dumpsys activity service com.android.systemui`，这个固件的 `NavigationBarFragment.dump` 有 bug（`Unknown mode -1`），会让 SystemUI 崩溃重启。
 
