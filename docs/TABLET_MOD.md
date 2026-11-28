@@ -21,6 +21,18 @@
 - vendor 改完后同样用 `e2fsck -fn` 检查通过（新 build.prop 有 1 个块落在原包跳过的区域，已作为数据写入）
 - 把新包重新解包：除了 system、vendor 及其 VERIFY，其余各项与原包一致；这两个分区还原后与修改后的镜像相同；VERIFY 的 sha1 和头部 CRC 都正确
 
+## 上机验证（2026-11-29，已刷入 HK1 Box）
+| 项目 | 结果 |
+|---|---|
+| 版本 / 设备类型 | `slimBOXtv AOSP 9.20 tablet-mod` / `tablet` ✅ |
+| 默认桌面 | `com.android.launcher3/.Launcher`，SBX 电视桌面已删除 ✅ |
+| 屏幕 | 1920x1080，density 240，`sw720dp`（满足平板条件）✅ |
+| USB 摄像头朝向 | `faceback=true` ✅（还没插摄像头测试） |
+| 前面板时钟 | `vfdsrv` 在运行 ✅ |
+| 开机向导 | `device_provisioned=1`，`user_setup_complete=1`，直接进桌面 ✅ |
+| 网络 ADB | Wi-Fi 下 `adb connect IP:5555` 可用 ✅ |
+| 待处理 | 截图里看不到状态栏和导航栏；不接 HDMI 时输出模式是 `576cvbs` |
+
 ## 刷机（⚠️ 会清空 eMMC，由你自己操作）
 1. 先确认手里有原厂固件或原版 SlimBOX 线刷包，以及 USB Burning Tool 能识别盒子（救砖路径）
 2. USB Burning Tool → 文件 → 导入 `hk1box_slimbox_aosp9.20_tablet.img`
