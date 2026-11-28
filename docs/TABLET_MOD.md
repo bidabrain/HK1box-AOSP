@@ -31,7 +31,20 @@
 | 前面板时钟 | `vfdsrv` 在运行 ✅ |
 | 开机向导 | `device_provisioned=1`，`user_setup_complete=1`，直接进桌面 ✅ |
 | 网络 ADB | Wi-Fi 下 `adb connect IP:5555` 可用 ✅ |
-| 待处理 | 截图里看不到状态栏和导航栏；不接 HDMI 时输出模式是 `576cvbs` |
+| 状态栏 / 导航栏 | 默认被 SBX 的开关隐藏，改设置后已显示 ✅（见下方） |
+| 待处理 | 不接 HDMI 时输出模式是 `576cvbs` |
+
+### 打开状态栏和导航栏
+SBX/Amlogic 在 system 设置表里加了两个开关，默认都是 1（隐藏）：
+```bash
+adb shell settings put system hide_bar_status 0
+adb shell settings put system hide_nav_bar_status 0
+adb reboot   # SystemUI 是常驻进程，要重启才会重新读取
+```
+重启后底部导航栏有：电源、截图/分屏、音量 -、返回、主页、多任务、音量 +；顶部状态栏有时间和 Wi-Fi。
+这两个值存在 `/data` 里，重启后保留，但重新刷机后会变回 1。
+
+注意：不要对 SystemUI 执行 `dumpsys activity service com.android.systemui`，这个固件的 `NavigationBarFragment.dump` 有 bug（`Unknown mode -1`），会让 SystemUI 崩溃重启。
 
 ## 刷机（⚠️ 会清空 eMMC，由你自己操作）
 1. 先确认手里有原厂固件或原版 SlimBOX 线刷包，以及 USB Burning Tool 能识别盒子（救砖路径）
