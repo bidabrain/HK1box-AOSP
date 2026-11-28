@@ -1,23 +1,24 @@
 # HK1 Box 平板版固件（基于 SlimBOX AOSP 9.20）
 
-产物：`out/hk1box_slimbox_aosp9.20_tablet.img`（USB Burning Tool 线刷包，1.43 GB，不进 git）
+产物：`out/hk1box_slimbox_aosp9.20_tablet.img`（USB Burning Tool 线刷包，1,430,568,464 字节，不进 git）
 构建：在 Git Bash 里运行 `bash scripts/build_tablet.sh`，原包默认放在 `rom/img/sbx_hk1_box_aosp_9_20.img`
 
-## 改了什么（只动了 system 分区）
+## 改了什么（只动了 system 和 vendor 分区）
 | 改动 | 原值 | 新值 | 作用 |
 |---|---|---|---|
 | `ro.build.characteristics` | `mbx,nosdcard` | `tablet` | 系统和 App 把设备识别为平板 |
 | `ro.product.version` | `slimBOXtv AOSP 9.20` | `… tablet-mod` | 标记改版 |
+| vendor `ro.media.camera_usb.faceback` | `false`（USB 摄像头当前置） | `true` | USB 摄像头当后置，方便微信扫一扫等默认找后置摄像头的 App |
 | 删除 `/system/priv-app/SBXlauncher_9` | SBX 电视桌面（`com.android.sbxtv`） | — | 让 ROM 自带的 Launcher3（`Recents_9`，`com.android.launcher3`）成为默认桌面 |
 
 原包里本来就有、不需要改的：`ro.sf.lcd_density=240`（1080p 时 smallest width 720dp）、`qemu.hw.mainkeys=0`（导航栏）、`tablet_core_hardware.xml`（平板特性，无 leanback）、手机版 Settings 和 SystemUI。
 
-其他 27 项（bootloader、DTB、boot、recovery、vendor、odm、product、logo、vbmeta 等）与原包逐字节相同。vbmeta flags=2（关闭校验），fstab 里没有 verify 标志，所以改 system 不会触发 dm-verity。
+其他 26 项（bootloader、DTB、boot、recovery、vendor、odm、product、logo、vbmeta 等）与原包逐字节相同。vbmeta flags=2（关闭校验），fstab 里没有 verify 标志，所以改 system 不会触发 dm-verity。
 
 ## 构建校验
 - `aml_repack.py` 不替换任何项时，能逐字节重建原包（含头部 CRC），说明打包格式还原正确
 - system 镜像改完后用 `e2fsck -fn` 检查通过；与原版相比只差 13 个块，且都在原 sparse 的 RAW 区间内
-- 把新包重新解包：除了 system，其他 27 项与原包一致；system 还原后与修改后的镜像相同；VERIFY 的 sha1 和头部 CRC 都正确
+- 把新包重新解包：除了 system，其他 26 项与原包一致；system 还原后与修改后的镜像相同；VERIFY 的 sha1 和头部 CRC 都正确
 
 ## 刷机（⚠️ 会清空 eMMC，由你自己操作）
 1. 先确认手里有原厂固件或原版 SlimBOX 线刷包，以及 USB Burning Tool 能识别盒子（救砖路径）

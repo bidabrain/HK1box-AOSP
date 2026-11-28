@@ -51,10 +51,33 @@ rmdir /system/priv-app/SBXlauncher_9
 EOF
 wsl_run "/usr/sbin/debugfs -w -f '$(to_wsl "$WORK/mod.cmds")' '$SYS_W' >/dev/null 2>&1"
 
+echo "== vendor: report USB camera as back-facing"
+"$PY" "$ROOT/tools/simg2img.py" "$UNP/vendor.PARTITION" "$WORK/vendor.raw"
+VEN_W=$(to_wsl "$WORK/vendor.raw")
+wsl_run "/usr/sbin/debugfs -R 'cat /build.prop' '$VEN_W' 2>/dev/null" > "$WORK/vendor.build.prop.orig"
+sed -e 's/^ro\.media\.camera_usb\.faceback=.*/ro.media.camera_usb.faceback=true/' \
+    "$WORK/vendor.build.prop.orig" > "$WORK/vendor.build.prop"
+grep -q '^ro.media.camera_usb.faceback=true$' "$WORK/vendor.build.prop"
+printf 'u:object_r:vendor_file:s0\0' > "$WORK/selinux_vendor_file.bin"
+cat > "$WORK/vendor.cmds" <<EOF
+rm /build.prop
+write $(to_wsl "$WORK/vendor.build.prop") /build.prop
+set_inode_field /build.prop mode 0100600
+set_inode_field /build.prop uid 0
+set_inode_field /build.prop gid 0
+set_inode_field /build.prop flags 0x80080
+ea_set -f $(to_wsl "$WORK/selinux_vendor_file.bin") /build.prop security.selinux
+EOF
+wsl_run "/usr/sbin/debugfs -w -f '$(to_wsl "$WORK/vendor.cmds")' '$VEN_W' >/dev/null 2>&1"
+
 echo "== fsck"
-wsl_run "cp '$SYS_W' /tmp/hk1_fsck.img && /usr/sbin/e2fsck -fn /tmp/hk1_fsck.img; rc=\$?; rm -f /tmp/hk1_fsck.img; exit \$rc"
+for IMG in "$SYS_W" "$VEN_W"; do
+  wsl_run "cp '$IMG' /tmp/hk1_fsck.img && /usr/sbin/e2fsck -fn /tmp/hk1_fsck.img; rc=\$?; rm -f /tmp/hk1_fsck.img; exit \$rc"
+done
 
 echo "== sparse + repack"
 "$PY" "$ROOT/tools/img2simg.py" --like "$UNP/system.PARTITION" "$WORK/system.raw" "$WORK/system.simg"
-"$PY" "$ROOT/tools/aml_repack.py" "$STOCK" "$OUT" "system.PARTITION=$WORK/system.simg"
+"$PY" "$ROOT/tools/img2simg.py" --like "$UNP/vendor.PARTITION" "$WORK/vendor.raw" "$WORK/vendor.simg"
+"$PY" "$ROOT/tools/aml_repack.py" "$STOCK" "$OUT" \
+  "system.PARTITION=$WORK/system.simg" "vendor.PARTITION=$WORK/vendor.simg"
 echo "done: $OUT"
