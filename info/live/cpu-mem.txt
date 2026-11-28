@@ -1,0 +1,84 @@
+processor	: 0
+model name	: ARMv7 Processor rev 0 (v7l)
+BogoMIPS	: 76.32
+Features	: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt vfpd32 lpae evtstrm aes pmull sha1 sha2 crc32 
+CPU implementer	: 0x41
+CPU architecture: 7
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 1
+model name	: ARMv7 Processor rev 0 (v7l)
+BogoMIPS	: 76.32
+Features	: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt vfpd32 lpae evtstrm aes pmull sha1 sha2 crc32 
+CPU implementer	: 0x41
+CPU architecture: 7
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 2
+model name	: ARMv7 Processor rev 0 (v7l)
+BogoMIPS	: 76.32
+Features	: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt vfpd32 lpae evtstrm aes pmull sha1 sha2 crc32 
+CPU implementer	: 0x41
+CPU architecture: 7
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 3
+model name	: ARMv7 Processor rev 0 (v7l)
+BogoMIPS	: 76.32
+Features	: half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt vfpd32 lpae evtstrm aes pmull sha1 sha2 crc32 
+CPU implementer	: 0x41
+CPU architecture: 7
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+Serial		: 2b0b010001221d000011393136584b50
+Hardware	: Amlogic
+
+MemTotal:        3486832 kB
+MemFree:         1594476 kB
+MemAvailable:    2230956 kB
+Buffers:           23576 kB
+Cached:           804444 kB
+SwapCached:            0 kB
+Active:           746916 kB
+Inactive:         624328 kB
+Active(anon):     545708 kB
+Inactive(anon):      628 kB
+Active(file):     201208 kB
+Inactive(file):   623700 kB
+Unevictable:        2468 kB
+Mlocked:            2468 kB
+HighTotal:       2752512 kB
+HighFree:         974132 kB
+LowTotal:         734320 kB
+LowFree:          620344 kB
+SwapTotal:        262140 kB
+SwapFree:         262140 kB
+Dirty:                80 kB
+Writeback:             0 kB
+AnonPages:        545668 kB
+Mapped:           518196 kB
+Shmem:              1140 kB
+Slab:              64948 kB
+SReclaimable:      30052 kB
+SUnreclaim:        34896 kB
+KernelStack:       10520 kB
+PageTables:        26696 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:     2005556 kB
+Committed_AS:   31211548 kB
+VmallocTotal:     245760 kB
+VmallocUsed:           0 kB
+VmallocChunk:          0 kB
+CmaTotal:         606208 kB
+CmaFree:            3588 kB
+VmapStack:          5296 kB

@@ -1,0 +1,3 @@
+/sys/bus/sdio/devices/sdio:0001:1 0x02d0 0x4339
+/sys/bus/sdio/devices/sdio:0001:2 0x02d0 0x4339
+/sys/bus/sdio/devices/sdio:0001:3 0x02d0 0x4339

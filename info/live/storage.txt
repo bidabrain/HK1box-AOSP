@@ -1,0 +1,13 @@
+Filesystem          Size  Used Avail Use% Mounted on
+/dev/root           1.7G  1.1G  645M  64% /
+tmpfs               1.6G  468K  1.6G   1% /dev
+tmpfs               1.6G     0  1.6G   0% /mnt
+/dev/block/odm      122M  464K  119M   1% /odm
+/dev/block/product  126M   69M   54M  57% /product
+/dev/block/vendor   310M  207M   96M  69% /vendor
+/dev/block/data      53G  2.8G   50G   6% /data
+/dev/block/cache    1.0G  2.1M  1.0G   1% /cache
+/dev/block/metadata  11M   40K   11M   1% /metadata
+/dev/block/param     11M  764K   10M   7% /mnt/vendor/param
+/dev/block/tee       27M   28K   26M   1% /mnt/vendor/tee
+/data/media          53G  2.8G   50G   6% /storage/emulated

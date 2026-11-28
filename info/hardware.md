@@ -4,14 +4,14 @@
 |---|---|
 | 型号 / 外壳标识 | |
 | SoC | Amlogic S905X3 |
-| 内存 | |
-| 存储（eMMC） | |
+| 内存 | 4 GB（实测，见 board-summary.md） |
+| 存储（eMMC） | 64 GB SK Hynix |
 | 主板丝印 | |
-| 网口（千兆 / 百兆） | |
-| Wi-Fi/BT 模块丝印 | |
+| 网口（千兆 / 百兆） | 千兆（RTL8211F，PHY ID 0x001cc916） |
+| Wi-Fi/BT 模块丝印 | AP6335（BCM4339，按 SDIO ID 判断，未拆壳核对） |
 | 有无 VFD / LED 屏 | |
 | 有无 TTL 串口焊点 | |
-| 当前固件（原厂 / SlimBOX / 其他，版本） | |
+| 当前固件（原厂 / SlimBOX / 其他，版本） | SlimBOX ATV（build 20200716） |
 
 ## 救砖验证
 - [ ] 原厂线刷包：文件名 / 来源 / 是否刷成功

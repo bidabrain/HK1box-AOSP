@@ -1,0 +1,25 @@
+[init.svc.vendor.wifi_hal_legacy]: [running]
+[init.svc.wificond]: [running]
+[net.bt.name]: [Android]
+[net.tcp.buffersize.wifi]: [4096,87380,256960,4096,16384,256960]
+[persist.sys.wifi.adb]: [true]
+[ro.boottime.vendor.wifi_hal_legacy]: [8262871545]
+[ro.boottime.wificond]: [8896458795]
+[ro.vendor.autoconnectbt.btclass]: [50c]
+[ro.vendor.autoconnectbt.isneed]: [false]
+[ro.vendor.autoconnectbt.macprefix]: [00:CD:FF]
+[ro.vendor.autoconnectbt.nameprefix]: [Amlogic_RC]
+[ro.vendor.autoconnectbt.rssilimit]: [70]
+[ro.wifi.channels]: [13]
+[sys.wifitracing.started]: [1]
+[wifi.direct.interface]: [p2p-dev-wlan0]
+[wifi.interface]: [wlan0]
+[wlan.driver.status]: [ok]
+eth0
+ip6_vti0
+ip6tnl0
+ip_vti0
+lo
+sit0
+tunl0
+wlan0
