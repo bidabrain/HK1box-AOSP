@@ -5,13 +5,13 @@
 #   --> boot_a/dtbo_a/super on the TF card.
 # Output: out/hk1box-aosp14-sdcard.img.xz (write it to the card with balenaEtcher/Rufus).
 # Run:  wsl -d Ubuntu-24.04 --cd /mnt/e/MyRepo/hk1box -- bash scripts/make_hk1_sdcard.sh [size]
-#   size: image size, default 16G (userdata gets what is left).
+#   size: image size, default 28G (fits a 32 GB card; userdata gets what is left).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PRODUCT="${PRODUCT_OUT:-$HOME/android/aosp-yukawa/out/target/product/yukawa}"
 UBOOT="$REPO/out/uboot-hk1/u-boot.bin"
 TABLE="$REPO/scripts/hk1_partitions.txt"
-SIZE="${1:-16G}"
+SIZE="${1:-28G}"
 WORK="$HOME/android/sdcard"
 IMG="$WORK/hk1box-aosp14-sdcard.img"
 OUT="$REPO/out/hk1box-aosp14-sdcard.img.xz"
