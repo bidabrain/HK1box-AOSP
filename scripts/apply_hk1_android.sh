@@ -24,6 +24,10 @@ printf 'require board=hk1box\n' > board-info/board-info-hk1box.txt
 UBOOT="$REPO/out/uboot-hk1/u-boot.bin"
 [ -s "$UBOOT" ] || bash "$REPO/scripts/build_uboot_hk1.sh"
 cp "$UBOOT" bootloader/u-boot_khk1box_ab.bin
+# Headless box: trust this PC's adb key and listen for adb on TCP 5555 from first boot.
+ADBKEY="${ADB_PUBKEY:-/mnt/c/Users/$(cmd.exe /c echo %USERNAME% 2>/dev/null | tr -d '\r')/.android/adbkey.pub}"
+[ -s "$ADBKEY" ] || { echo "adb public key not found: $ADBKEY (set ADB_PUBKEY)" >&2; exit 1; }
+cp "$ADBKEY" hk1box/adb_keys
 
 # fstab for the TF card: same layout, other controller; no vold-managed SD (it is the system disk).
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
@@ -75,6 +79,9 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/brcm/brcmfmac4339-sdio.bin:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac4339-sdio.bin \\\n"
       "    $(LOCAL_PATH)/hk1box/brcm/brcmfmac4339-sdio.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac4339-sdio.txt \\\n"
       "    $(LOCAL_PATH)/hk1box/brcm/BCM4335C0.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4335C0.hcd\n"
+      "# No screen: pre-authorize the build PC and start adbd on TCP 5555\n"
+      "PRODUCT_ADB_KEYS := $(LOCAL_PATH)/hk1box/adb_keys\n"
+      "PRODUCT_PRODUCT_PROPERTIES += service.adb.tcp.port=5555 persist.adb.tcp.port=5555\n"
       "endif\n")
 PY
 
