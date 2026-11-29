@@ -39,7 +39,7 @@ while read -r name size _; do
 done < <(sed 's/#.*//' "$TABLE")
 sgdisk "${args[@]}" "$IMG" >/dev/null
 # Hybrid MBR so the stock (2015) u-boot can fatload from partition 1.
-sgdisk --hybrid=1 "$IMG" >/dev/null
+sgdisk --hybrid=1:EE "$IMG" >/dev/null   # FAT = MBR entry 1, protective EE last
 sgdisk --print "$IMG"
 
 part_offset() {  # name -> "start_sector size_sectors"
