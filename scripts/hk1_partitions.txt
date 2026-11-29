@@ -9,6 +9,6 @@ vbmeta_a  512K
 vbmeta_b  512K
 boot_a    64M
 boot_b    64M
-super     2600M
+super     3072M  # = BOARD_SUPER_PARTITION_SIZE
 metadata  16M
 userdata  -
