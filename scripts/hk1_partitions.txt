@@ -1,0 +1,14 @@
+# HK1 Box TF-card layout (GPT). name  size   -- used by build_uboot_hk1.sh and make_hk1_sdcard.sh
+hk1boot   64M    # FAT32: u-boot.ext + autoscripts for the stock u-boot
+logo      2M
+misc      512K
+frp       512K
+dtbo_a    8M
+dtbo_b    8M
+vbmeta_a  512K
+vbmeta_b  512K
+boot_a    64M
+boot_b    64M
+super     2600M
+metadata  16M
+userdata  -

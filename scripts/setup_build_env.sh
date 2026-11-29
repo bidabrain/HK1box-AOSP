@@ -13,7 +13,7 @@ apt-get install -y \
   squashfs-tools xsltproc zip unzip zlib1g-dev python3 python-is-python3 \
   device-tree-compiler android-sdk-libsparse-utils e2fsprogs openssh-client \
   gcc-aarch64-linux-gnu u-boot-tools python3-pyelftools python3-setuptools swig \
-  libgnutls28-dev uuid-dev
+  libgnutls28-dev uuid-dev gdisk dosfstools mtools xz-utils
 
 # Old AOSP prebuilt clang (RenderScript) links libncurses.so.5/libtinfo.so.5,
 # which Ubuntu 24.04 no longer ships; the .so.6 ABI is compatible for its use.

@@ -18,6 +18,8 @@ cd "$DEV"
 git checkout -q -- yukawa.mk device.mk BoardConfig.mk build/tasks/dtimages.mk
 rm -rf hk1box && mkdir -p hk1box/brcm
 cp "$FW"/* hk1box/brcm/
+# android-info.txt for fastboot update checks (TARGET_BOARD_INFO_FILE uses the board name)
+printf 'require board=hk1box\n' > board-info/board-info-hk1box.txt
 
 # fstab for the TF card: same layout, other controller; no vold-managed SD (it is the system disk).
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \

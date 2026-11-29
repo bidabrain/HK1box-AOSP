@@ -20,21 +20,13 @@ sed -e 's/khadas VIM3L Android/HK1 Box Android (boots from TF card)/' \
     include/configs/khadas-vim3l_android.h > include/configs/hk1box_android.h
 sed -i 's/#include <configs\/meson64_android.h>/#define ANDROID_MMCDEV "1"\n#include <configs\/meson64_android.h>/' \
     include/configs/hk1box_android.h
+# TF-card partition table (shared with make_hk1_sdcard.sh): FAT hk1boot first, then VIM3L's.
+python3 "$REPO/scripts/hk1_uboot_parts.py" include/configs/hk1box_android.h "$REPO/scripts/hk1_partitions.txt"
 
-# 2. meson64_android.h: overridable mmcdev, and DTB/DTBO index 2 for hk1box.
-python3 - include/configs/meson64_android.h <<'PY'
-import sys
-p = sys.argv[1]; s = open(p).read()
-s = s.replace('"mmcdev=2\\0"', '"mmcdev=" ANDROID_MMCDEV "\\0"', 1)
-s = s.replace('#define CFG_EXTRA_ENV_SETTINGS',
-              '#ifndef ANDROID_MMCDEV\n#define ANDROID_MMCDEV "2"\n#endif\n\n#define CFG_EXTRA_ENV_SETTINGS', 1)
-for kind in ("dtb_index", "dtbo_index"):
-    old = f'"elif test $board_name = vim3; then " \\\n\t\t"echo \\"  Reading {"DTB" if kind == "dtb_index" else "DTBO"} for vim3...\\"; " \\\n\t\t"setenv {kind} 1;" \\\n'
-    new = old + f'\t"elif test $board_name = hk1box; then " \\\n\t\t"setenv {kind} 2;" \\\n'
-    assert old in s, kind
-    s = s.replace(old, new, 1)
-open(p, "w").write(s)
-PY
+# 2. meson64_android.h: overridable mmcdev, DTB/DTBO index 2 for hk1box, optional GPT check.
+python3 "$REPO/scripts/hk1_uboot_patch.py" include/configs/meson64_android.h
+sed -i 's/#define ANDROID_MMCDEV "1"/#define ANDROID_MMCDEV "1"\n#define ANDROID_SKIP_GPT_VERIFY/' \
+    include/configs/hk1box_android.h
 
 # 3. defconfig: SM1 generic board (sei610), environment never saved, fastboot on the TF card.
 sed -e 's/^CONFIG_SYS_BOARD=.*/CONFIG_SYS_BOARD="sei610"/' \
@@ -53,5 +45,5 @@ grep -q '^CONFIG_ENV_IS_NOWHERE=y' .config
 ! grep -q '^CONFIG_ENV_IS_IN_MMC=y' .config
 mkdir -p "$OUT"
 cp u-boot.bin "$OUT/u-boot.bin"
-strings u-boot.bin | grep -E "^mmcdev=|board_name=" | head
+strings u-boot.bin | grep -E "^mmcdev=|board_name=|^partitions=" | head
 ls -l "$OUT/u-boot.bin"
