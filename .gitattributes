@@ -4,3 +4,5 @@ info/props/* -text
 info/dtb/* -text
 remote-app/gradlew text eol=lf
 remote-app/gradlew.bat text eol=crlf
+*.dts text eol=lf
+*.dtsi text eol=lf
