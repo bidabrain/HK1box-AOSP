@@ -13,6 +13,13 @@ apt-get install -y \
   squashfs-tools xsltproc zip unzip zlib1g-dev python3 python-is-python3 \
   device-tree-compiler android-sdk-libsparse-utils e2fsprogs openssh-client
 
+# Old AOSP prebuilt clang (RenderScript) links libncurses.so.5/libtinfo.so.5,
+# which Ubuntu 24.04 no longer ships; the .so.6 ABI is compatible for its use.
+for lib in libncurses libtinfo; do
+  [ -e /usr/lib/x86_64-linux-gnu/$lib.so.5 ] || ln -s $lib.so.6 /usr/lib/x86_64-linux-gnu/$lib.so.5
+done
+ldconfig
+
 # repo launcher from Google's official download location
 HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
 install -d -o "$USER_NAME" -g "$USER_NAME" "$HOME_DIR/bin"
