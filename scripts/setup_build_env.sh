@@ -11,7 +11,9 @@ apt-get install -y \
   gnupg gperf imagemagick lib32readline-dev lib32z1-dev libelf-dev liblz4-tool lz4 \
   libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool \
   squashfs-tools xsltproc zip unzip zlib1g-dev python3 python-is-python3 \
-  device-tree-compiler android-sdk-libsparse-utils e2fsprogs openssh-client
+  device-tree-compiler android-sdk-libsparse-utils e2fsprogs openssh-client \
+  gcc-aarch64-linux-gnu u-boot-tools python3-pyelftools python3-setuptools swig \
+  libgnutls28-dev uuid-dev
 
 # Old AOSP prebuilt clang (RenderScript) links libncurses.so.5/libtinfo.so.5,
 # which Ubuntu 24.04 no longer ships; the .so.6 ABI is compatible for its use.

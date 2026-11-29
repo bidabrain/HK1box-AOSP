@@ -1,13 +1,19 @@
 #!/bin/bash
 # Build BayLibre AOSP 14 yukawa (64-bit) with the tablet launcher.
 # Run as the build user:  wsl -d Ubuntu-24.04 --cd /mnt/e/MyRepo/hk1box -- bash scripts/build_yukawa.sh [target...]
-# Default board is VIM3L (S905D3, SM1 family, closest to the HK1 Box's S905X3).
+# BOARD=hk1box (default) applies scripts/apply_hk1_android.sh and boots from the TF card;
+# BOARD=vim3l builds BayLibre's stock VIM3L config.
 set -o pipefail
 AOSP="${AOSP_SRC:-$HOME/android/aosp-yukawa}"
 VARIANT="${VARIANT:-userdebug}"
 LOG="$HOME/android/build-$(date +%Y%m%d-%H%M).log"
 
-export TARGET_VIM3L=true
+BOARD="${BOARD:-hk1box}"
+case "$BOARD" in
+  hk1box) bash "$(dirname "$0")/apply_hk1_android.sh" || exit 1; export TARGET_HK1BOX=true ;;
+  vim3l)  export TARGET_VIM3L=true ;;
+  *) echo "unknown BOARD=$BOARD" >&2; exit 1 ;;
+esac
 export TARGET_USE_TABLET_LAUNCHER=true
 # ccache must stay off: AOSP 14's build sandbox makes its cache dir read-only.
 unset USE_CCACHE CCACHE_EXEC
