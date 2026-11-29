@@ -20,6 +20,10 @@ rm -rf hk1box && mkdir -p hk1box/brcm
 cp "$FW"/* hk1box/brcm/
 # android-info.txt for fastboot update checks (TARGET_BOARD_INFO_FILE uses the board name)
 printf 'require board=hk1box\n' > board-info/board-info-hk1box.txt
+# device.mk copies bootloader/u-boot_k$(TARGET_DEV_BOARD)_ab.bin into the product output.
+UBOOT="$REPO/out/uboot-hk1/u-boot.bin"
+[ -s "$UBOOT" ] || bash "$REPO/scripts/build_uboot_hk1.sh"
+cp "$UBOOT" bootloader/u-boot_khk1box_ab.bin
 
 # fstab for the TF card: same layout, other controller; no vold-managed SD (it is the system disk).
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
