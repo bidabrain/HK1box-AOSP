@@ -9,7 +9,8 @@ LOG="$HOME/android/build-$(date +%Y%m%d-%H%M).log"
 
 export TARGET_VIM3L=true
 export TARGET_USE_TABLET_LAUNCHER=true
-export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache
+# ccache must stay off: AOSP 14's build sandbox makes its cache dir read-only.
+unset USE_CCACHE CCACHE_EXEC
 
 cd "$AOSP" || exit 1
 source build/envsetup.sh

@@ -32,8 +32,7 @@ su - "$USER_NAME" -c 'grep -q USE_CCACHE ~/.bashrc || cat >> ~/.bashrc <<"EOF"
 
 # Android build
 export PATH="$HOME/bin:$PATH"
-export USE_CCACHE=1
-export CCACHE_EXEC=/usr/bin/ccache
+# ccache is not used: AOSP 14's build sandbox makes its cache dir read-only.
 EOF
 ccache -M 50G >/dev/null'
 
