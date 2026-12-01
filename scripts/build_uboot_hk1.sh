@@ -37,6 +37,12 @@ sed -e 's/^CONFIG_SYS_BOARD=.*/CONFIG_SYS_BOARD="sei610"/' \
     -e '/^CONFIG_SYS_MMC_ENV_DEV=/d' -e '/^CONFIG_SYS_MMC_ENV_PART=/d' \
     -e 's/^CONFIG_FASTBOOT_FLASH_MMC_DEV=.*/CONFIG_FASTBOOT_FLASH_MMC_DEV=1/' \
     configs/khadas-vim3l_android_ab_defconfig > configs/hk1box_android_ab_defconfig
+# Debug hook (no serial port on the box): before booting, run hk1.scr from the TF card's
+# FAT partition if present. Read-only on the card; edit hk1.scr to change diagnostics.
+cat >> configs/hk1box_android_ab_defconfig <<'EOF'
+CONFIG_USE_PREBOOT=y
+CONFIG_PREBOOT="for d in 1 0; do if fatload mmc ${d}:1 0x8000000 hk1.scr; then echo hk1.scr from mmc ${d}; setenv hk1dev ${d}; source 0x8000000; fi; done"
+EOF
 
 export CROSS_COMPILE=aarch64-linux-gnu-
 make -s hk1box_android_ab_defconfig

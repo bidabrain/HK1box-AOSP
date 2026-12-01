@@ -1,7 +1,7 @@
 #!/bin/bash
 # Add an HK1 Box variant (TARGET_HK1BOX=true) to BayLibre's device/amlogic/yukawa:
 #  - DTB/DTBO index 2 = HK1 Box (matches the hk1box u-boot from build_uboot_hk1.sh)
-#  - Android boots from the TF card (sd_emmc_b, soc/ffe05000.mmc), eMMC is left alone
+#  - Android boots from the TF card (sd_emmc_b, soc/ffe05000.sd), eMMC is left alone
 #  - AP6335 Wi-Fi/BT firmware from the stock image (extract_hk1_firmware.sh)
 # Idempotent: resets the touched files from git first.
 # Run:  wsl -d Ubuntu-24.04 --cd /mnt/e/MyRepo/hk1box -- bash scripts/apply_hk1_android.sh
@@ -10,7 +10,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 AOSP="${AOSP_SRC:-$HOME/android/aosp-yukawa}"
 DEV="$AOSP/device/amlogic/yukawa"
 FW="$REPO/out/hk1-firmware/brcm"
-SD_DEV="soc/ffe05000.mmc"
+SD_DEV="soc/ffe05000.sd"   # the 6.1 DT names this node sd@ffe05000 (seen in the kernel log)
 
 [ -s "$FW/brcmfmac4339-sdio.bin" ] || bash "$REPO/scripts/extract_hk1_firmware.sh"
 
