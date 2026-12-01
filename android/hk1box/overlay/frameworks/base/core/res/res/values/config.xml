@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HK1 Box: HDMI goes to a monitor, so let the volume keys change the volume
+     (yukawa's overlay_hdmi_only sets fixed volume for TVs). -->
+<resources>
+    <bool name="config_useFixedVolume">false</bool>
+</resources>

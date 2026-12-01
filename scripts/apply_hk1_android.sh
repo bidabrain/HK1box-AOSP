@@ -31,17 +31,12 @@ cp "$ADBKEY" hk1box/adb_keys
 # Optional Wi-Fi auto-join on boot, from out/hk1-wifi.conf (not committed):
 #   SSID=...  SECURITY=open|wpa2|wpa3  PASSWORD=...
 WIFI_CONF="$REPO/out/hk1-wifi.conf"
-cat > hk1box/init.hk1box.rc <<'EOF'
-service hk1_wifi /vendor/bin/hk1_wifi.sh
-    class late_start
-    user root
-    group root wifi
-    oneshot
-    disabled
-
-on property:sys.boot_completed=1
-    start hk1_wifi
-EOF
+# Desktop + IR remote: init services, SELinux domain, IR daemon, Smart Dock, overlay.
+cp -r "$REPO/android/hk1box/." hk1box/
+SMARTDOCK_APK="$REPO/out/apk/smartdock_1150.apk"   # F-Droid cu.axel.smartdock 1.15.0
+[ -s "$SMARTDOCK_APK" ] || { echo "missing $SMARTDOCK_APK (download from f-droid.org/repo/cu.axel.smartdock_1150.apk)" >&2; exit 1; }
+cp "$SMARTDOCK_APK" hk1box/smartdock/SmartDock.apk
+chmod 0755 hk1box/hk1_setup.sh
 if [ -s "$WIFI_CONF" ]; then
   # shellcheck disable=SC1090
   . "$WIFI_CONF"
@@ -114,8 +109,27 @@ patch("device.mk", "# BT and Wifi FW\n",
       "PRODUCT_PRODUCT_PROPERTIES += service.adb.tcp.port=5555 persist.adb.tcp.port=5555\n"
       "PRODUCT_COPY_FILES += \\\n"
       "    $(LOCAL_PATH)/hk1box/init.hk1box.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.hk1box.rc \\\n"
-      "    $(LOCAL_PATH)/hk1box/hk1_wifi.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi.sh\n"
+      "    $(LOCAL_PATH)/hk1box/hk1_wifi.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi.sh \\\n"
+      "    $(LOCAL_PATH)/hk1box/hk1_setup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_setup.sh \\\n"
+      "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
+      "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
+      "# IR remote daemon + keymap, Smart Dock desktop\n"
+      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock\n"
       "endif\n")
+
+# Desktop density: sw720dp on 1080p so apps (WeChat) treat the box as a tablet.
+patch("device.mk", "PRODUCT_PROPERTY_OVERRIDES += ro.sf.lcd_density=320\n",
+      "ifeq ($(TARGET_HK1BOX), true)\nPRODUCT_PROPERTY_OVERRIDES += ro.sf.lcd_density=240\n"
+      "else\nPRODUCT_PROPERTY_OVERRIDES += ro.sf.lcd_density=320\nendif\n")
+# Our overlay first so it wins over overlay_hdmi_only (volume keys work on a monitor).
+open("device.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\n"
+    "DEVICE_PACKAGE_OVERLAYS := device/amlogic/yukawa/hk1box/overlay $(DEVICE_PACKAGE_OVERLAYS)\n"
+    "endif\n")
+# SELinux domain for the hk1 services
+patch("BoardConfig.mk", "BOARD_VENDOR_SEPOLICY_DIRS += \\\n        device/amlogic/yukawa/sepolicy\n",
+      "BOARD_VENDOR_SEPOLICY_DIRS += \\\n        device/amlogic/yukawa/sepolicy\n"
+      "ifeq ($(TARGET_HK1BOX), true)\nBOARD_VENDOR_SEPOLICY_DIRS += device/amlogic/yukawa/hk1box/sepolicy\nendif\n")
 PY
 
 git diff --stat

@@ -1,0 +1,30 @@
+# HK1 Box services (installed to /vendor/etc/init).
+
+# IR remote: NEC decoder in userspace (the GKI kernel has no NEC decoder).
+service hk1_ir /vendor/bin/hk1_ir
+    class main
+    user root
+    group root input uhid
+    seclabel u:r:hk1:s0
+
+# Desktop setup: Smart Dock as home, its permissions, tablet/freeform settings.
+service hk1_setup /vendor/bin/hk1_setup.sh
+    class late_start
+    user root
+    group root
+    seclabel u:r:hk1:s0
+    oneshot
+    disabled
+
+# Optional Wi-Fi auto-join (only if out/hk1-wifi.conf existed at build time).
+service hk1_wifi /vendor/bin/hk1_wifi.sh
+    class late_start
+    user root
+    group root wifi
+    seclabel u:r:hk1:s0
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start hk1_setup
+    start hk1_wifi

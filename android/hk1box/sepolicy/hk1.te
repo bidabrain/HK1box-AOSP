@@ -1,0 +1,6 @@
+# HK1 Box helper services (hk1_ir, hk1_setup.sh, hk1_wifi.sh). The board runs SELinux
+# permissive (androidboot.selinux=permissive); this domain exists so init can start them.
+type hk1, domain;
+type hk1_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(hk1)
+permissive hk1;

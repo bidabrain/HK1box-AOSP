@@ -1,0 +1,14 @@
+// HK1 Box IR remote: userspace NEC decoder (/dev/lirc0 -> uinput "hk1-ir").
+cc_binary {
+    name: "hk1_ir",
+    vendor: true,
+    srcs: ["hk1_ir.c"],
+    shared_libs: ["liblog"],
+    cflags: ["-Wall", "-Werror"],
+}
+
+prebuilt_etc {
+    name: "hk1_ir.keymap",
+    vendor: true,
+    src: "hk1_ir.keymap",
+}

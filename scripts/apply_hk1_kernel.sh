@@ -38,4 +38,12 @@ if dtbo_entry not in b:
 open(bazel, "w").write(b)
 PY
 
+# CPU frequency scaling: BayLibre's config has no cpufreq driver, so the A55s stay at the
+# 1.2 GHz u-boot left them at. cpufreq-dt (built in: no KMI symbol-list changes) uses the
+# DT opp-table + the PWM vddcpu regulator; cpufreq-dt-platdev creates its device for any
+# CPU node with operating-points-v2.
+FRAG="$KERNEL/common/arch/arm64/configs/amlogic_gki.fragment"
+grep -q '^CONFIG_CPUFREQ_DT=y' "$FRAG" || printf '\n# HK1 Box: CPU DVFS\nCONFIG_CPUFREQ_DT=y\n' >> "$FRAG"
+
 grep -n hk1box "$DTS/Makefile" "$KERNEL/yukawa-device/BUILD.bazel"
+grep -n CPUFREQ_DT "$FRAG"

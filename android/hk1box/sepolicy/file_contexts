@@ -1,0 +1,3 @@
+/vendor/bin/hk1_ir          u:object_r:hk1_exec:s0
+/vendor/bin/hk1_setup\.sh   u:object_r:hk1_exec:s0
+/vendor/bin/hk1_wifi\.sh    u:object_r:hk1_exec:s0

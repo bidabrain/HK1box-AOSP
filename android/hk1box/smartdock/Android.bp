@@ -1,0 +1,20 @@
+// Smart Dock (F-Droid, cu.axel.smartdock, GPL-3.0): DeX-style desktop used as the home app.
+// The APK is not committed; apply_hk1_android.sh copies it from out/apk/smartdock_1150.apk.
+android_app_import {
+    name: "SmartDock",
+    apk: "SmartDock.apk",
+    presigned: true,
+    privileged: true,
+    product_specific: true,
+    dex_preopt: {
+        enabled: false,
+    },
+    required: ["privapp-permissions-smartdock.xml"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-smartdock.xml",
+    product_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-smartdock.xml",
+}
