@@ -7,3 +7,4 @@ remote-app/gradlew.bat text eol=crlf
 *.dts text eol=lf
 *.dtsi text eol=lf
 scripts/*.txt text eol=lf
+scripts/*.cmd text eol=lf
