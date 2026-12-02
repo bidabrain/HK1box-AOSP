@@ -152,15 +152,19 @@ PY
 cd "$AOSP"
 #  - Smart Dock's overlay windows are not hidden by HIDE_NON_SYSTEM_OVERLAY_WINDOWS (Settings,
 #    permission dialogs), otherwise the dock vanishes and there is no way home with a mouse.
+#  - The default display defaults to freeform windowing (like a PC, without declaring
+#    android.hardware.type.pc to apps): every app window gets a caption bar, and its maximize
+#    button toggles between window and maximized.
 WS=frameworks/base/services/core/java/com/android/server/wm/WindowState.java
+DWS=frameworks/base/services/core/java/com/android/server/wm/DisplayWindowSettings.java
 NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
-git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}"
+git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" "$WS" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" <<'PY'
 import sys
-nbc, nb, tbm, ws = sys.argv[1:]
+nbc, nb, tbm, ws, dws = sys.argv[1:]
 PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
 
 def patch(path, old, new):
@@ -184,7 +188,10 @@ patch(ws, "        if (mAttrs.type == TYPE_APPLICATION_OVERLAY && mAttrs.isSyste
           "            return; // HK1 desktop: the dock is the system UI\n"
           "        }\n\n"
           "        if (mAttrs.type == TYPE_APPLICATION_OVERLAY && mAttrs.isSystemApplicationOverlay()\n")
-patch(tbm,"        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
+patch(dws, "                    && (mService.mIsPc || dc.forceDesktopMode())\n",
+           "                    && (mService.mIsPc || dc.forceDesktopMode()\n"
+           "                            || (dc.isDefaultDisplay && " + PROP + "))\n")
+patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
            "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
            "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")
 PY
