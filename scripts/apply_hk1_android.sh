@@ -150,14 +150,17 @@ PY
 #    strip Smart Dock draws in (overlay dimens), so apps lay out above the dock.
 #  - Launcher3 stays enabled as the Recents provider but never shows its taskbar.
 cd "$AOSP"
+#  - Smart Dock's overlay windows are not hidden by HIDE_NON_SYSTEM_OVERLAY_WINDOWS (Settings,
+#    permission dialogs), otherwise the dock vanishes and there is no way home with a mouse.
+WS=frameworks/base/services/core/java/com/android/server/wm/WindowState.java
 NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
-git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}"
+git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" <<'PY'
 import sys
-nbc, nb, tbm = sys.argv[1:]
+nbc, nb, tbm, ws = sys.argv[1:]
 PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
 
 def patch(path, old, new):
@@ -175,7 +178,13 @@ patch(nb, "        lp.setTrustedOverlay();\n        return lp;\n",
           "            lp.alpha = 0f;\n"
           "        }\n"
           "        return lp;\n")
-patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
+patch(ws, "        if (mAttrs.type == TYPE_APPLICATION_OVERLAY && mAttrs.isSystemApplicationOverlay()\n",
+          "        if (" + PROP + "\n"
+          "                && \"cu.axel.smartdock\".equals(mAttrs.packageName)) {\n"
+          "            return; // HK1 desktop: the dock is the system UI\n"
+          "        }\n\n"
+          "        if (mAttrs.type == TYPE_APPLICATION_OVERLAY && mAttrs.isSystemApplicationOverlay()\n")
+patch(tbm,"        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
            "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
            "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")
 PY
