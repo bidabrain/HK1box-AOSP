@@ -159,6 +159,10 @@ WS=frameworks/base/services/core/java/com/android/server/wm/WindowState.java
 DWS=frameworks/base/services/core/java/com/android/server/wm/DisplayWindowSettings.java
 #  - Recents and other non-standard activities still open fullscreen on the freeform display.
 TDA=frameworks/base/services/core/java/com/android/server/wm/TaskDisplayArea.java
+#  - Resizable standard apps never launch in "fullscreen" windowing mode on the desktop (from
+#    options, remembered launch params or an old task): a fullscreen task's caption sits under
+#    the status bar, where its buttons can't be clicked. They launch freeform instead.
+TLPM=frameworks/base/services/core/java/com/android/server/wm/TaskLaunchParamsModifier.java
 #  - The caption's maximize button keeps the window freeform and toggles between the work area
 #    (below the status bar, above the dock) and the previous bounds, so the caption stays
 #    clickable and "restore" really restores.
@@ -167,11 +171,11 @@ NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/Nav
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
 git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}" \
-    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}"
+    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}" "${TLPM#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" "$TLPM" <<'PY'
 import sys
-nbc, nb, tbm, ws, dws, tda, top = sys.argv[1:]
+nbc, nb, tbm, ws, dws, tda, top, tlpm = sys.argv[1:]
 PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
 
 def patch(path, old, new):
@@ -247,6 +251,23 @@ patch(top, "    void maximizeTask(RunningTaskInfo taskInfo) {\n"
            "            }\n"
            "            return;\n"
            "        }\n")
+patch(tlpm, "        if (suggestedDisplayArea.inFreeformWindowingMode()) {\n"
+            "            if (launchMode == WINDOWING_MODE_PINNED) {\n",
+            "        if (suggestedDisplayArea.inFreeformWindowingMode()) {\n"
+            "            if (" + PROP + " && !root.isActivityTypeStandardOrUndefined()) {\n"
+            "                launchMode = WINDOWING_MODE_FULLSCREEN; // HK1: recents etc.\n"
+            "                outParams.mBounds.setEmpty();\n"
+            "            } else\n"
+            "            if (launchMode == WINDOWING_MODE_FULLSCREEN && " + PROP + "\n"
+            "                    && root.isActivityTypeStandardOrUndefined() && root.isResizeable()) {\n"
+            "                launchMode = WINDOWING_MODE_FREEFORM; // HK1 desktop: no fullscreen tasks\n"
+            "                if (outParams.mBounds.isEmpty()) {\n"
+            "                    getTaskBounds(root, suggestedDisplayArea, layout, launchMode,\n"
+            "                            hasInitialBounds, outParams.mBounds);\n"
+            "                    hasInitialBoundsForSuggestedDisplayAreaInFreeformMode = true;\n"
+            "                }\n"
+            "            }\n"
+            "            if (launchMode == WINDOWING_MODE_PINNED) {\n")
 patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
            "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
            "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")

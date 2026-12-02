@@ -232,11 +232,20 @@
 	max-frequency = <200000000>;
 };
 
+/*
+ * CPU DVFS: use the HK1 Box factory (SlimBOX) voltages. Mainline's SM1 table is 40-60 mV
+ * lower at every step, which on this board gave random slab corruption / kernel panics
+ * early in boot once cpufreq-dt was enabled. Max stays at the factory 1908 MHz.
+ */
 &cpu_opp_table {
-	opp-2016000000 {
-		opp-hz = /bits/ 64 <2016000000>;
-		opp-microvolt = <1000000>;
-	};
+	opp-1000000000 { opp-microvolt = <830000>; };
+	opp-1200000000 { opp-microvolt = <840000>; };
+	opp-1404000000 { opp-microvolt = <850000>; };
+	opp-1500000000 { opp-microvolt = <880000>; };
+	opp-1608000000 { opp-microvolt = <910000>; };
+	opp-1704000000 { opp-microvolt = <940000>; };
+	opp-1800000000 { opp-microvolt = <970000>; };
+	opp-1908000000 { opp-microvolt = <1010000>; };
 };
 
 &efuse {
