@@ -157,14 +157,21 @@ cd "$AOSP"
 #    button toggles between window and maximized.
 WS=frameworks/base/services/core/java/com/android/server/wm/WindowState.java
 DWS=frameworks/base/services/core/java/com/android/server/wm/DisplayWindowSettings.java
+#  - Recents and other non-standard activities still open fullscreen on the freeform display.
+TDA=frameworks/base/services/core/java/com/android/server/wm/TaskDisplayArea.java
+#  - The caption's maximize button keeps the window freeform and toggles between the work area
+#    (below the status bar, above the dock) and the previous bounds, so the caption stays
+#    clickable and "restore" really restores.
+TOP=frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/TaskOperations.java
 NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
-git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}"
+git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}" \
+    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" <<'PY'
 import sys
-nbc, nb, tbm, ws, dws = sys.argv[1:]
+nbc, nb, tbm, ws, dws, tda, top = sys.argv[1:]
 PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
 
 def patch(path, old, new):
@@ -191,6 +198,55 @@ patch(ws, "        if (mAttrs.type == TYPE_APPLICATION_OVERLAY && mAttrs.isSyste
 patch(dws, "                    && (mService.mIsPc || dc.forceDesktopMode())\n",
            "                    && (mService.mIsPc || dc.forceDesktopMode()\n"
            "                            || (dc.isDefaultDisplay && " + PROP + "))\n")
+patch(tda, "                // Use the display's windowing mode.\n"
+           "                windowingMode = getWindowingMode();\n",
+           "                // Use the display's windowing mode.\n"
+           "                windowingMode = getWindowingMode();\n"
+           "                if (windowingMode == WINDOWING_MODE_FREEFORM && r != null\n"
+           "                        && !r.isActivityTypeStandardOrUndefined() && " + PROP + ") {\n"
+           "                    windowingMode = WINDOWING_MODE_FULLSCREEN; // HK1: recents etc.\n"
+           "                }\n")
+patch(top, "    void maximizeTask(RunningTaskInfo taskInfo) {\n"
+           "        WindowContainerTransaction wct = new WindowContainerTransaction();\n",
+           "    private final android.util.SparseArray<android.graphics.Rect> mHk1RestoreBounds =\n"
+           "            new android.util.SparseArray<>();\n\n"
+           "    void maximizeTask(RunningTaskInfo taskInfo) {\n"
+           "        WindowContainerTransaction wct = new WindowContainerTransaction();\n"
+           "        if (" + PROP + ") {\n"
+           "            // HK1 desktop: maximize = freeform window filling the work area.\n"
+           "            android.view.WindowMetrics wm = mContext.getSystemService(\n"
+           "                    android.view.WindowManager.class).getMaximumWindowMetrics();\n"
+           "            android.graphics.Insets in = wm.getWindowInsets().getInsetsIgnoringVisibility(\n"
+           "                    android.view.WindowInsets.Type.systemBars());\n"
+           "            android.graphics.Rect work = new android.graphics.Rect(wm.getBounds());\n"
+           "            work.inset(in.left, in.top, in.right, in.bottom);\n"
+           "            android.graphics.Rect cur =\n"
+           "                    taskInfo.configuration.windowConfiguration.getBounds();\n"
+           "            android.graphics.Rect target;\n"
+           "            if (taskInfo.getWindowingMode() == WINDOWING_MODE_FREEFORM\n"
+           "                    && !cur.equals(work)) {\n"
+           "                mHk1RestoreBounds.put(taskInfo.taskId, new android.graphics.Rect(cur));\n"
+           "                target = work;\n"
+           "            } else {\n"
+           "                target = mHk1RestoreBounds.get(taskInfo.taskId);\n"
+           "                mHk1RestoreBounds.remove(taskInfo.taskId);\n"
+           "                if (target == null) {\n"
+           "                    int w = work.width() * 2 / 3, h = work.height() * 2 / 3;\n"
+           "                    target = new android.graphics.Rect(work.centerX() - w / 2,\n"
+           "                            work.centerY() - h / 2, work.centerX() + w / 2,\n"
+           "                            work.centerY() + h / 2);\n"
+           "                }\n"
+           "            }\n"
+           "            wct.setWindowingMode(taskInfo.token, WINDOWING_MODE_FREEFORM);\n"
+           "            wct.setBounds(taskInfo.token, target);\n"
+           "            if (Transitions.ENABLE_SHELL_TRANSITIONS) {\n"
+           "                mTransitionStarter.startWindowingModeTransition(\n"
+           "                        WINDOWING_MODE_FREEFORM, wct);\n"
+           "            } else {\n"
+           "                mSyncQueue.queue(wct);\n"
+           "            }\n"
+           "            return;\n"
+           "        }\n")
 patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
            "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
            "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")
