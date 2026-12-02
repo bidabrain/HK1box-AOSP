@@ -74,6 +74,23 @@
 		};
 	};
 
+	/*
+	 * The stock (SlimBOX) firmware only hands the kernel RAM up to 0xed800000 and hides
+	 * the top (Amlogic CONFIG_SYS_MEM_TOP_HIDE). Mainline u-boot reports RAM up to
+	 * ~0xf4807000, so this kernel placed its CMA pool and early allocations there and hit
+	 * random slab corruption / panics early in boot. Keep the kernel out of it.
+	 */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stock_top_hidden: memory@ed800000 {
+			reg = <0x0 0xed800000 0x0 0x07800000>;
+			no-map;
+		};
+	};
+
 	vddgpu: regulator-vddgpu {
 		compatible = "regulator-fixed";
 		regulator-name = "mali";

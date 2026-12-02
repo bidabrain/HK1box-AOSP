@@ -1,0 +1,19 @@
+// HK1 Box LAN upload: hk1_upload daemon (port 8080, started on demand by init) and the
+// "局域网上传" launcher app that turns it on while its window is open.
+cc_binary {
+    name: "hk1_upload",
+    vendor: true,
+    srcs: ["hk1_upload.c"],
+    shared_libs: ["liblog", "libselinux"],
+    cflags: ["-Wall", "-Werror"],
+}
+
+android_app {
+    name: "HK1Upload",
+    srcs: ["app/src/**/*.java"],
+    manifest: "app/AndroidManifest.xml",
+    resource_dirs: ["app/res"],
+    platform_apis: true,
+    certificate: "platform",
+    system_ext_specific: true,
+}

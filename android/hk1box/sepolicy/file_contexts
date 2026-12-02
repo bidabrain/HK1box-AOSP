@@ -1,3 +1,5 @@
 /vendor/bin/hk1_ir          u:object_r:hk1_exec:s0
 /vendor/bin/hk1_setup\.sh   u:object_r:hk1_exec:s0
 /vendor/bin/hk1_wifi\.sh    u:object_r:hk1_exec:s0
+/vendor/bin/hk1_upload      u:object_r:hk1_exec:s0
+/vendor/bin/hw/android\.hardware\.media\.c2@1\.0-service-v4l2(-64|-32)?  u:object_r:mediacodec_exec:s0

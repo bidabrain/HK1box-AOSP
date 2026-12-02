@@ -15,7 +15,7 @@ SD_DEV="soc/ffe05000.sd"   # the 6.1 DT names this node sd@ffe05000 (seen in the
 [ -s "$FW/brcmfmac4339-sdio.bin" ] || bash "$REPO/scripts/extract_hk1_firmware.sh"
 
 cd "$DEV"
-git checkout -q -- yukawa.mk device.mk BoardConfig.mk build/tasks/dtimages.mk
+git checkout -q -- yukawa.mk device.mk BoardConfig.mk ueventd.rc build/tasks/dtimages.mk
 rm -rf hk1box && mkdir -p hk1box/brcm
 cp "$FW"/* hk1box/brcm/
 # android-info.txt for fastboot update checks (TARGET_BOARD_INFO_FILE uses the board name)
@@ -31,11 +31,19 @@ cp "$ADBKEY" hk1box/adb_keys
 # Optional Wi-Fi auto-join on boot, from out/hk1-wifi.conf (not committed):
 #   SSID=...  SECURITY=open|wpa2|wpa3  PASSWORD=...
 WIFI_CONF="$REPO/out/hk1-wifi.conf"
-# Desktop + IR remote: init services, SELinux domain, IR daemon, Smart Dock, overlay.
+# Desktop + IR remote + LAN upload: init services, SELinux domain, daemons, Smart Dock, overlay.
 cp -r "$REPO/android/hk1box/." hk1box/
 SMARTDOCK_APK="$REPO/out/apk/smartdock_1150.apk"   # F-Droid cu.axel.smartdock 1.15.0
 [ -s "$SMARTDOCK_APK" ] || { echo "missing $SMARTDOCK_APK (download from f-droid.org/repo/cu.axel.smartdock_1150.apk)" >&2; exit 1; }
 cp "$SMARTDOCK_APK" hk1box/smartdock/SmartDock.apk
+# Apps installed as normal (updatable) user apps on first boot by hk1_setup.sh. Not system
+# apps: their JNI libs are compressed, so they could not run from /product.
+mkdir -p hk1box/preinstall
+for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg"; do
+  src="$REPO/out/apk/${a%%:*}"
+  [ -s "$src" ] || { echo "missing $src (F-Droid)" >&2; exit 1; }
+  cp "$src" "hk1box/preinstall/${a##*:}"
+done
 chmod 0755 hk1box/hk1_setup.sh
 if [ -s "$WIFI_CONF" ]; then
   # shellcheck disable=SC1090
@@ -61,7 +69,7 @@ sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
     -e '/^\*\/block\/mmcblk0/d' fstab.yukawa > hk1box/fstab.hk1box
 
 python3 - "$SD_DEV" <<'PY'
-import sys
+import re, sys
 sd = sys.argv[1]
 
 def patch(path, old, new, count=1):
@@ -112,9 +120,11 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/hk1_wifi.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_setup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_setup.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
+      "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
+      "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
       "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
-      "# IR remote daemon + keymap, Smart Dock desktop\n"
-      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock\n"
+      "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app\n"
+      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock hk1_upload HK1Upload\n"
       "endif\n")
 
 # Desktop density: sw720dp on 1080p so apps (WeChat) treat the box as a tablet.
@@ -139,9 +149,44 @@ patch("device.mk", "# BT and Wifi FW\n",
       "ifeq ($(TARGET_HK1BOX), true)\nYUKAWA_MIXER_PATHS := device/amlogic/yukawa/hk1box/audio/mixer_paths.xml\n"
       "else\nYUKAWA_MIXER_PATHS := device/amlogic/yukawa/hal/audio/mixer_paths_hdmi_only.xml\nendif\n"
       "# BT and Wifi FW\n")
+# Drop AOSP's A/B update demo app (SystemUpdaterSample) from the HK1 Box image.
+patch("device.mk", "    update_engine_client \\\n    SystemUpdaterSample\n",
+      "    update_engine_client\nifneq ($(TARGET_HK1BOX), true)\n"
+      "PRODUCT_PACKAGES_DEBUG += SystemUpdaterSample\nendif\n")
 # Desktop mode switch read by the SystemUI / Launcher3 patches below.
 open("device.mk", "a").write(
     "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_PRODUCT_PROPERTIES += ro.hk1.desktop=true\nendif\n")
+# Hardware video decoding (H.264 / VP9): the kernel's meson-vdec module (autoloaded via
+# modalias) behind external/v4l2_codec2's Codec2 HAL.
+open("device.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\n"
+    "PRODUCT_SOONG_NAMESPACES += external/v4l2_codec2\n"
+    # 64-bit only: both variants define the same init service name, and init keeps the first.
+    "PRODUCT_PACKAGES += android.hardware.media.c2@1.0-service-v4l2:64 libc2plugin_store\n"
+    "PRODUCT_COPY_FILES += \\\n"
+    "    device/amlogic/yukawa/hk1box/media/media_codecs_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_c2.xml \\\n"
+    "    device/amlogic/yukawa/hk1box/media/codec2.vendor.ext.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/codec2.vendor.ext.policy\n"
+    "PRODUCT_PROPERTY_OVERRIDES += \\\n"
+    "    ro.vendor.v4l2_codec2.decode_concurrent_instances=2 \\\n"
+    "    ro.vendor.v4l2_codec2.encode_concurrent_instances=0\n"
+    # Allow the V4L2 allocators (20/21) besides ION/BUFFERQUEUE/BLOB (v4l2_codec2 README).
+    "PRODUCT_VENDOR_PROPERTIES += debug.stagefright.c2-poolmask=0xf50000\n"
+    "endif\n")
+open("BoardConfig.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\n"
+    "DEVICE_MANIFEST_FILE += device/amlogic/yukawa/hk1box/media/manifest_media_c2.xml\n"
+    "# GKI defaults to kvm-arm.mode=protected. On this box (stock BL31, CPUs enter at EL2) pKVM\n"
+    "# fails half-way ('Failed to init hyp memory protection', -95) and the box then hits random\n"
+    "# early-boot slab corruption (filp cache) in about half of the boots. No KVM needed here.\n"
+    "BOARD_KERNEL_CMDLINE += kvm-arm.mode=none\n"
+    "# Virtual A/B: the _b slot lives in COW on /data, so one slot may use the whole super\n"
+    "# (yukawa halves it, which no longer fits system + vendor with the bundled apps).\n"
+    "BOARD_DB_DYNAMIC_PARTITIONS_SIZE := $(shell echo $$(( $(BOARD_SUPER_PARTITION_SIZE) - (10 * 1024 * 1024) )))\n"
+    "endif\n")
+# The Codec2 HAL runs as user media; yukawa gives /dev/video* to system:camera only.
+s = open("ueventd.rc").read()
+s = re.sub(r"(/dev/video\d+\s+0660\s+)system(\s+camera)", r"\1media\2", s)
+open("ueventd.rc", "w").write(s)
 PY
 
 # Desktop (DeX-like) mode, enabled by ro.hk1.desktop=true:
@@ -167,15 +212,19 @@ TLPM=frameworks/base/services/core/java/com/android/server/wm/TaskLaunchParamsMo
 #    (below the status bar, above the dock) and the previous bounds, so the caption stays
 #    clickable and "restore" really restores.
 TOP=frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/TaskOperations.java
+#  - Caption color: apps with a transparent status bar (Fennec, edge-to-edge apps) report
+#    color 0 = "transparent black", so the caption drew white buttons over the app's light
+#    background. Use the app's opaque window background color instead (light grey fallback).
+CVM=frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/CaptionWindowDecorViewModel.java
 NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
 git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}" \
-    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}" "${TLPM#frameworks/base/}"
+    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}" "${TLPM#frameworks/base/}" "${CVM#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" "$TLPM" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" "$TLPM" "$CVM" <<'PY'
 import sys
-nbc, nb, tbm, ws, dws, tda, top, tlpm = sys.argv[1:]
+nbc, nb, tbm, ws, dws, tda, top, tlpm, cvm = sys.argv[1:]
 PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
 
 def patch(path, old, new):
@@ -271,7 +320,56 @@ patch(tlpm, "        if (suggestedDisplayArea.inFreeformWindowingMode()) {\n"
 patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
            "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
            "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")
+patch(cvm, "        final int statusBarColor = taskInfo.taskDescription.getStatusBarColor();\n",
+           "        int statusBarColor = taskInfo.taskDescription.getStatusBarColor();\n"
+           "        if (android.graphics.Color.alpha(statusBarColor) != 255 && " + PROP + ") {\n"
+           "            // HK1 desktop: a (semi-)transparent status bar color gives unreadable buttons.\n"
+           "            final int bg = taskInfo.taskDescription.getBackgroundColor();\n"
+           "            statusBarColor = android.graphics.Color.alpha(bg) == 255 ? bg : 0xFFF2F2F2;\n"
+           "        }\n")
 PY
+
+# Hardware decoding: v4l2_codec2 asks for its own output allocators (V4L2_BUFFERQUEUE = 20,
+# V4L2_BUFFERPOOL = 21) that only its vendor plugin (libc2plugin_store, loaded inside the
+# Codec2 HAL) knows. The client side (CCodecBufferChannel, in the app process) can't load that
+# plugin, rejects the IDs and falls back to BUFFERQUEUE, which the component can't use. On the
+# HK1 desktop pass vendor allocator IDs (>= PLATFORM_END) through; the HAL creates the pool.
+CCB=frameworks/av/media/codec2/sfplugin/CCodecBufferChannel.cpp
+git -C frameworks/av checkout -q -- "${CCB#frameworks/av/}"
+python3 - "$CCB" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+VENDOR = ('{} >= C2PlatformAllocatorStore::PLATFORM_END'
+          ' && property_get_bool("ro.hk1.desktop", false)')
+old1 = ("                    if (allocator) {\n"
+        "                        pools->outputAllocatorId = allocator->getId();\n"
+        "                    } else {\n"
+        "                        ALOGD(\"[%s] component requested invalid output allocator ID %u\",\n")
+new1 = ("                    if (allocator) {\n"
+        "                        pools->outputAllocatorId = allocator->getId();\n"
+        "                    } else if (" + VENDOR.format("outputAllocators->m.values[0]") + ") {\n"
+        "                        pools->outputAllocatorId = outputAllocators->m.values[0];\n"
+        "                    } else {\n"
+        "                        ALOGD(\"[%s] component requested invalid output allocator ID %u\",\n")
+old2 = ("                        if (allocator) {\n"
+        "                            pools->outputAllocatorId = allocator->getId();\n"
+        "                        } else {\n"
+        "                            ALOGD(\"[%s] component requested invalid surface output allocator ID %u\",\n")
+new2 = ("                        if (allocator) {\n"
+        "                            pools->outputAllocatorId = allocator->getId();\n"
+        "                        } else if (" + VENDOR.format("surfaceAllocator->value") + ") {\n"
+        "                            pools->outputAllocatorId = surfaceAllocator->value;\n"
+        "                        } else {\n"
+        "                            ALOGD(\"[%s] component requested invalid surface output allocator ID %u\",\n")
+for old, new in ((old1, new1), (old2, new2)):
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+if "#include <cutils/properties.h>" not in s:
+    s = s.replace("#include <utils/Log.h>", "#include <cutils/properties.h>\n#include <utils/Log.h>", 1)
+open(p, "w").write(s)
+PY
+git -C frameworks/av diff --stat
 git -C frameworks/base diff --stat
 git -C packages/apps/Launcher3 diff --stat
 cd "$DEV"

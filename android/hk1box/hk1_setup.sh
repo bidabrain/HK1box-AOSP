@@ -41,4 +41,53 @@ if pm path "$DOCK" >/dev/null 2>&1; then
     log "first boot: Smart Dock set as home"
   fi
 fi
+
+# First boot only: install the bundled apps (browser, Chinese input) as normal user apps,
+# so they can be updated or uninstalled later.
+PRE=/product/hk1/preinstall
+FCITX=org.fcitx.fcitx5.android
+if [ "$(getprop persist.hk1.preinstall_done)" != 1 ]; then
+  # The build refuses *.apk in PRODUCT_COPY_FILES, so they ship as *.pkg; stream them in.
+  for apk in "$PRE"/*.pkg; do
+    [ -f "$apk" ] || continue
+    log "installing $apk"
+    pm install -r -S "$(stat -c %s "$apk")" < "$apk" >/dev/null 2>&1 || log "install failed: $apk"
+  done
+  if pm path "$FCITX" >/dev/null 2>&1; then
+    ime enable "$FCITX/.input.FcitxInputMethodService"
+    ime set "$FCITX/.input.FcitxInputMethodService"
+    # Enable Pinyin (Fcitx5 ships it, but only enables the English keyboard by default).
+    uid=$(pm list packages -U "$FCITX" | sed -n "s/^package:$FCITX uid://p")
+    dir=/data/media/0/Android/data/$FCITX/files/config
+    if [ -n "$uid" ] && [ ! -f "$dir/profile" ]; then
+      mkdir -p "$dir"
+      cat > "$dir/profile" <<'EOF'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[GroupOrder]
+0=Default
+EOF
+      a=$((uid % 100000 - 10000))
+      ctx="u:object_r:media_rw_data_file:s0:c$((a & 255)),c$((256 + (a >> 8 & 255))),c512,c768"
+      top=/data/media/0/Android/data/$FCITX
+      chown -R "$uid:1078" "$top"
+      find "$top" -type d -exec chmod 2770 {} +
+      chmod 0660 "$dir/profile"
+      chcon -R "$ctx" "$top"
+    fi
+  fi
+  setprop persist.hk1.preinstall_done 1
+  log "first boot: bundled apps installed"
+fi
 log "done"

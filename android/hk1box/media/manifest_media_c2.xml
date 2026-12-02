@@ -1,0 +1,12 @@
+<!-- HK1 Box: Codec2 HIDL service for the V4L2 hardware decoders (external/v4l2_codec2). -->
+<manifest version="1.0" type="device">
+    <hal format="hidl">
+        <name>android.hardware.media.c2</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>IComponentStore</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+</manifest>

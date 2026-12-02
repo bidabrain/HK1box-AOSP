@@ -45,5 +45,23 @@ PY
 FRAG="$KERNEL/common/arch/arm64/configs/amlogic_gki.fragment"
 grep -q '^CONFIG_CPUFREQ_DT=y' "$FRAG" || printf '\n# HK1 Box: CPU DVFS\nCONFIG_CPUFREQ_DT=y\n' >> "$FRAG"
 
+# Hardware video decoding: mainline's staging Amlogic vdec (H.264 / VP9 on SM1) as a module,
+# used by Android through external/v4l2_codec2. Firmware ships in yukawa's video_firmware.
+grep -q '^CONFIG_VIDEO_MESON_VDEC=m' "$FRAG" || \
+  printf '\n# HK1 Box: hardware video decoder (V4L2 stateful)\nCONFIG_STAGING_MEDIA=y\nCONFIG_VIDEO_MESON_VDEC=m\n' >> "$FRAG"
+python3 - "$KERNEL/yukawa-device/BUILD.bazel" <<'PY'
+import sys
+p = sys.argv[1]
+b = open(p).read()
+entry = '"drivers/staging/media/meson/vdec/meson-vdec.ko",\n'
+anchor = '"drivers/spi/spi-meson-spicc.ko",\n'
+if entry not in b:
+    i = b.index(anchor)
+    indent = b[b.rindex("\n", 0, i) + 1:i]
+    b = b.replace(anchor, anchor + indent + entry, 1)
+    open(p, "w").write(b)
+PY
+
 grep -n hk1box "$DTS/Makefile" "$KERNEL/yukawa-device/BUILD.bazel"
-grep -n CPUFREQ_DT "$FRAG"
+grep -n "CPUFREQ_DT\|MESON_VDEC\|STAGING_MEDIA" "$FRAG"
+grep -n meson-vdec "$KERNEL/yukawa-device/BUILD.bazel"

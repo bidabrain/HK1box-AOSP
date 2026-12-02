@@ -25,6 +25,20 @@ service hk1_wifi /vendor/bin/hk1_wifi.sh
     oneshot
     disabled
 
+# LAN upload (port 8080): only while the "局域网上传" app is open; never at boot.
+service hk1_upload /vendor/bin/hk1_upload
+    user root
+    group root inet
+    seclabel u:r:hk1:s0
+    oneshot
+    disabled
+
+on property:hk1.upload.enable=1
+    start hk1_upload
+
+on property:hk1.upload.enable=0
+    stop hk1_upload
+
 on property:sys.boot_completed=1
     start hk1_setup
     start hk1_wifi
