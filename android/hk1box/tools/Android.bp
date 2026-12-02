@@ -1,0 +1,8 @@
+// HK1 Box hardware video decode self-test. Not in PRODUCT_PACKAGES: build with
+// `m hk1_vdectest` and push to /data/local/tmp when debugging the decoder.
+cc_binary {
+    name: "hk1_vdectest",
+    srcs: ["hk1_vdectest.cpp"],
+    shared_libs: ["libmediandk"],
+    cflags: ["-Wall", "-Werror"],
+}

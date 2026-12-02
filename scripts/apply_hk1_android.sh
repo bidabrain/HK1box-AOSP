@@ -15,7 +15,8 @@ SD_DEV="soc/ffe05000.sd"   # the 6.1 DT names this node sd@ffe05000 (seen in the
 [ -s "$FW/brcmfmac4339-sdio.bin" ] || bash "$REPO/scripts/extract_hk1_firmware.sh"
 
 cd "$DEV"
-git checkout -q -- yukawa.mk device.mk BoardConfig.mk ueventd.rc build/tasks/dtimages.mk
+git checkout -q -- yukawa.mk device.mk BoardConfig.mk ueventd.rc build/tasks/dtimages.mk \
+    hal/gralloc/mali_gralloc_ion.cpp hal/gralloc/mali_gralloc_bufferallocation.cpp
 rm -rf hk1box && mkdir -p hk1box/brcm
 cp "$FW"/* hk1box/brcm/
 # android-info.txt for fastboot update checks (TARGET_BOARD_INFO_FILE uses the board name)
@@ -187,6 +188,26 @@ open("BoardConfig.mk", "a").write(
 s = open("ueventd.rc").read()
 s = re.sub(r"(/dev/video\d+\s+0660\s+)system(\s+camera)", r"\1media\2", s)
 open("ueventd.rc", "w").write(s)
+# Gralloc, for the hardware decoder (meson-vdec uses vb2-dma-contig and there is no IOMMU):
+# frames written by the video decoder must be physically contiguous (CMA heap), and their
+# NV12 stride must not depend on CPU-usage bits (the driver assumes ALIGN(width, 128)).
+VIDEO_DECODER = "(1ULL << 22) /* BufferUsage::VIDEO_DECODER */"
+patch("hal/gralloc/mali_gralloc_ion.cpp",
+      "\n#if defined(ION_HEAP_TYPE_COMPOUND_PAGE_MASK) && GRALLOC_USE_ION_COMPOUND_PAGE_HEAP\n\telse if",
+      "\n#if defined(ION_HEAP_TYPE_DMA_MASK) && GRALLOC_USE_ION_DMA_HEAP\n"
+      "\telse if (usage & " + VIDEO_DECODER + ")\n"
+      "\t{\n"
+      "\t\t/* HK1 Box: hardware video decoder output needs contiguous memory */\n"
+      "\t\theap_mask = ION_HEAP_TYPE_DMA_MASK;\n"
+      "\t}\n"
+      "#endif\n"
+      "#if defined(ION_HEAP_TYPE_COMPOUND_PAGE_MASK) && GRALLOC_USE_ION_COMPOUND_PAGE_HEAP\n\telse if")
+patch("hal/gralloc/mali_gralloc_bufferallocation.cpp",
+      "\t\t\tif (usage & (GRALLOC_USAGE_SW_READ_MASK | GRALLOC_USAGE_SW_WRITE_MASK))\n"
+      "\t\t\t{\n\t\t\t\tyv12_align = YUV_ANDROID_PLANE_ALIGN;\n",
+      "\t\t\tif ((usage & (GRALLOC_USAGE_SW_READ_MASK | GRALLOC_USAGE_SW_WRITE_MASK)) &&\n"
+      "\t\t\t    !(usage & " + VIDEO_DECODER + "))\n"
+      "\t\t\t{\n\t\t\t\tyv12_align = YUV_ANDROID_PLANE_ALIGN;\n")
 PY
 
 # Desktop (DeX-like) mode, enabled by ro.hk1.desktop=true:
@@ -370,6 +391,114 @@ if "#include <cutils/properties.h>" not in s:
 open(p, "w").write(s)
 PY
 git -C frameworks/av diff --stat
+
+# Hardware decoding: meson-vdec also needs the *input* (bitstream) buffers contiguous, but
+# Codec2 allocates them from the "system" dma-heap unless the preferred component store (our
+# V4L2 HAL) maps the usage to another heap via C2StoreDmaBufUsageInfo. Answer that query:
+# large linear buffers (decoder input, 1 MiB) come from "linux,cma", small ones stay on system.
+VCS=external/v4l2_codec2/components/V4L2ComponentStore.cpp
+git -C external/v4l2_codec2 checkout -q -- "${VCS#external/v4l2_codec2/}"
+python3 - "$VCS" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old_cfg = ("c2_status_t V4L2ComponentStore::config_sm(\n"
+           "        const std::vector<C2Param*>& params,\n"
+           "        std::vector<std::unique_ptr<C2SettingResult>>* const /* failures */) {\n"
+           "    // There are no supported config params.\n"
+           "    return params.empty() ? C2_OK : C2_BAD_INDEX;\n"
+           "}\n")
+new_cfg = ("c2_status_t V4L2ComponentStore::config_sm(\n"
+           "        const std::vector<C2Param*>& params,\n"
+           "        std::vector<std::unique_ptr<C2SettingResult>>* const /* failures */) {\n"
+           "    // HK1 Box: map large linear buffers (decoder bitstream input) to the CMA heap;\n"
+           "    // meson-vdec reads them through vb2-dma-contig, without an IOMMU.\n"
+           "    for (C2Param* param : params) {\n"
+           "        C2StoreDmaBufUsageInfo* info = C2StoreDmaBufUsageInfo::From(param);\n"
+           "        if (info == nullptr) return C2_BAD_INDEX;\n"
+           "        const char* heap = info->m.capacity >= 512 * 1024 ? \"linux,cma\" : \"system\";\n"
+           "        strncpy(info->m.heapName, heap, info->flexCount());\n"
+           "        if (info->flexCount() > 0) info->m.heapName[info->flexCount() - 1] = '\\0';\n"
+           "        info->m.allocFlags = 0;\n"
+           "    }\n"
+           "    return C2_OK;\n"
+           "}\n")
+old_qsv = ("        std::vector<C2FieldSupportedValuesQuery>& fields) const {\n"
+           "    // There are no supported config params.\n"
+           "    return fields.empty() ? C2_OK : C2_BAD_INDEX;\n"
+           "}\n")
+new_qsv = ("        std::vector<C2FieldSupportedValuesQuery>& fields) const {\n"
+           "    // HK1 Box: C2StoreDmaBufUsageInfo is supported (see config_sm), with the default\n"
+           "    // usage range and block size.\n"
+           "    for (C2FieldSupportedValuesQuery& field : fields) field.status = C2_BAD_VALUE;\n"
+           "    return C2_OK;\n"
+           "}\n")
+for old, new in ((old_cfg, new_cfg), (old_qsv, new_qsv)):
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+if "#include <string.h>" not in s:
+    s = s.replace("#include <stdint.h>\n", "#include <stdint.h>\n#include <string.h>\n", 1)
+open(p, "w").write(s)
+PY
+# Flush (seek, YouTube stream switch): the in-place V4L2 flush (STREAMOFF/STREAMON both queues)
+# makes the mainline meson-vdec tear its session down and restart it while CAPTURE is still
+# streaming, which it does not handle reliably (stalls or "H.264 decoder fatal error"). Start
+# a fresh decoder instead - the same path as at playback start, which works every time. The
+# driver replays the cached SPS/PPS to the new session (apply_hk1_kernel.sh).
+VDC=external/v4l2_codec2/components/V4L2DecodeComponent.cpp
+git -C external/v4l2_codec2 checkout -q -- "${VDC#external/v4l2_codec2/}"
+python3 - "$VDC" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("    mDecoder->flush();\n"
+       "    reportAbandonedWorks();\n\n"
+       "    // Pending EOS work will be abandoned here due to component flush if any.\n"
+       "    mIsDraining = false;\n"
+       "}\n")
+new = ("    // HK1 Box: recreate the V4L2 decoder instead of flushing it in place (see\n"
+       "    // apply_hk1_android.sh).\n"
+       "    mDecoder.reset();\n"
+       "    reportAbandonedWorks();\n\n"
+       "    // Pending EOS work will be abandoned here due to component flush if any.\n"
+       "    mIsDraining = false;\n\n"
+       "    c2_status_t status = C2_CORRUPTED;\n"
+       "    ::base::WaitableEvent done;\n"
+       "    startTask(&status, &done);\n"
+       "    if (status != C2_OK) {\n"
+       "        ALOGE(\"%s(): failed to restart the decoder after flush\", __func__);\n"
+       "        reportError(status);\n"
+       "    }\n"
+       "}\n")
+assert s.count(old) == 1, old
+open(p, "w").write(s.replace(old, new))
+PY
+
+# C2VdaBqBlockPool gave each block a temporary owner (std::make_shared<int>(0), "TODO: the
+# |owner| argument should be set correctly"), so the owner was always expired and a block
+# dropped without being rendered (every frame at the device on flush/seek) never had its
+# BufferQueue slot cancelled. After a seek or stream switch the pool could dequeue ~1 buffer
+# and the decoder stalled (YouTube froze on the first frame). Give the blocks a real owner
+# that lives as long as the pool, like the platform C2BufferQueueBlockPool.
+VBQ=external/v4l2_codec2/plugin_store/C2VdaBqBlockPool.cpp
+git -C external/v4l2_codec2 checkout -q -- "${VBQ#external/v4l2_codec2/}"
+python3 - "$VBQ" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+for old, new in (
+    ("    size_t mBuffersRequested = 0u;\n",
+     "    size_t mBuffersRequested = 0u;\n"
+     "    // Owner of the blocks' pool data: while alive, dropped blocks cancel their slot.\n"
+     "    std::shared_ptr<int> mBlockOwner = std::make_shared<int>(0);\n"),
+    ("            slotBuffer->getGenerationNumber(), mProducerId, slot, std::make_shared<int>(0),\n",
+     "            slotBuffer->getGenerationNumber(), mProducerId, slot, mBlockOwner,\n"),
+):
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+open(p, "w").write(s)
+PY
+git -C external/v4l2_codec2 diff --stat
 git -C frameworks/base diff --stat
 git -C packages/apps/Launcher3 diff --stat
 cd "$DEV"

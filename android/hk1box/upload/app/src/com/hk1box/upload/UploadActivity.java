@@ -126,6 +126,14 @@ public class UploadActivity extends Activity {
     }
 
     private String lanIp() {
+        try {
+            return lanIpOrThrow();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private String lanIpOrThrow() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         Network n = cm.getActiveNetwork();
         LinkProperties lp = n == null ? null : cm.getLinkProperties(n);
