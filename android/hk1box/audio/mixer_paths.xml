@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!-- HK1 Box: the board DT plays through TDMOUT_B (yukawa's boards use TDMOUT_A), so HDMI
+     must take its I2S from TDM B, otherwise HDMI gets silence. -->
+<mixer>
+	<ctl name="TOHDMITX Switch" value="1" />
+	<ctl name="TOHDMITX I2S SRC" value="I2S B" />
+
+	<!-- PCM0: FRDDR_A OUT 1 feeds TDMOUT_B IN 0 (DT audio-routing) -->
+	<ctl name="TDMOUT_B SRC SEL" value="IN 0" />
+	<ctl name="FRDDR_A SINK 1 SEL" value="OUT 1" />
+	<ctl name="FRDDR_A SRC 1 EN Switch" value="1" />
+</mixer>

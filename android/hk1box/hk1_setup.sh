@@ -31,10 +31,12 @@ if pm path "$DOCK" >/dev/null 2>&1; then
   esac
   settings put secure accessibility_enabled 1
 
+  # Launcher3 must stay enabled: it provides the Recents screen (its taskbar is turned off
+  # by ro.hk1.desktop). Builds before 2026-12-02 disabled it; undo that.
+  pm enable com.android.launcher3 >/dev/null 2>&1
+
   if [ "$(getprop persist.hk1.setup_done)" != 1 ]; then
     cmd package set-home-activity "$DOCK/.activities.LauncherActivity"
-    # Launcher3's own taskbar would cover Smart Dock's dock.
-    pm disable-user --user 0 com.android.launcher3
     setprop persist.hk1.setup_done 1
     log "first boot: Smart Dock set as home"
   fi

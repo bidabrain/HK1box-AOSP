@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HK1 Box desktop: the (invisible, see apply_hk1_android.sh) navigation bar reserves exactly
+     the strip Smart Dock draws its 56dp dock in, so maximized and fullscreen-layout apps end
+     above the dock instead of under it. -->
+<resources>
+    <dimen name="navigation_bar_height">56dp</dimen>
+    <dimen name="navigation_bar_height_landscape">56dp</dimen>
+    <dimen name="navigation_bar_frame_height">56dp</dimen>
+    <dimen name="navigation_bar_frame_height_landscape">56dp</dimen>
+</resources>

@@ -130,7 +130,58 @@ open("device.mk", "a").write(
 patch("BoardConfig.mk", "BOARD_VENDOR_SEPOLICY_DIRS += \\\n        device/amlogic/yukawa/sepolicy\n",
       "BOARD_VENDOR_SEPOLICY_DIRS += \\\n        device/amlogic/yukawa/sepolicy\n"
       "ifeq ($(TARGET_HK1BOX), true)\nBOARD_VENDOR_SEPOLICY_DIRS += device/amlogic/yukawa/hk1box/sepolicy\nendif\n")
+
+# HDMI audio: our DT plays through TDMOUT_B, yukawa's mixer_paths routes HDMI from TDM A.
+patch("device.mk",
+      "    device/amlogic/yukawa/hal/audio/mixer_paths_hdmi_only.xml:$(TARGET_COPY_OUT_VENDOR)/etc/mixer_paths.xml",
+      "    $(YUKAWA_MIXER_PATHS):$(TARGET_COPY_OUT_VENDOR)/etc/mixer_paths.xml")
+patch("device.mk", "# BT and Wifi FW\n",
+      "ifeq ($(TARGET_HK1BOX), true)\nYUKAWA_MIXER_PATHS := device/amlogic/yukawa/hk1box/audio/mixer_paths.xml\n"
+      "else\nYUKAWA_MIXER_PATHS := device/amlogic/yukawa/hal/audio/mixer_paths_hdmi_only.xml\nendif\n"
+      "# BT and Wifi FW\n")
+# Desktop mode switch read by the SystemUI / Launcher3 patches below.
+open("device.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_PRODUCT_PROPERTIES += ro.hk1.desktop=true\nendif\n")
 PY
+
+# Desktop (DeX-like) mode, enabled by ro.hk1.desktop=true:
+#  - SystemUI keeps a phone-style navigation bar instead of handing the bottom edge to
+#    Launcher3's taskbar. The bar is invisible and untouchable; it only reserves the 56dp
+#    strip Smart Dock draws in (overlay dimens), so apps lay out above the dock.
+#  - Launcher3 stays enabled as the Recents provider but never shows its taskbar.
+cd "$AOSP"
+NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
+NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
+TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
+git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}"
+git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
+python3 - "$NBC" "$NB" "$TBM" <<'PY'
+import sys
+nbc, nb, tbm = sys.argv[1:]
+PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
+
+def patch(path, old, new):
+    s = open(path).read()
+    assert s.count(old) == 1, (path, old)
+    open(path, "w").write(s.replace(old, new))
+
+patch(nbc, "        boolean taskbarEnabled = (mIsLargeScreen ||",
+           "        boolean taskbarEnabled = !" + PROP + " && (mIsLargeScreen ||")
+patch(nb, "        lp.setTrustedOverlay();\n        return lp;\n",
+          "        lp.setTrustedOverlay();\n"
+          "        if (" + PROP + ") {\n"
+          "            // HK1 desktop: Smart Dock draws the bar; keep only the reserved insets.\n"
+          "            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;\n"
+          "            lp.alpha = 0f;\n"
+          "        }\n"
+          "        return lp;\n")
+patch(tbm, "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;",
+           "        if (SystemProperties.getBoolean(\"ro.hk1.desktop\", false)) return false;\n"
+           "        return FLAG_HIDE_NAVBAR_WINDOW || deviceProfile.isTaskbarPresent;")
+PY
+git -C frameworks/base diff --stat
+git -C packages/apps/Launcher3 diff --stat
+cd "$DEV"
 
 git diff --stat
 grep -n hk1box BoardConfig.mk device.mk yukawa.mk build/tasks/dtimages.mk
