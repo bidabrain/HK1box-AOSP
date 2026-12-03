@@ -72,7 +72,7 @@ PY
 VDEC=drivers/staging/media/meson/vdec
 git -C "$KERNEL/common" checkout -q -- $VDEC/vdec.c $VDEC/vdec.h $VDEC/vdec_helpers.c $VDEC/vdec_platform.c \
     $VDEC/esparser.c $VDEC/codec_vp9.c $VDEC/codec_hevc_common.c $VDEC/codec_hevc_common.h \
-    $VDEC/vdec_1.c $VDEC/vdec_hevc.c
+    $VDEC/vdec_1.c $VDEC/vdec_hevc.c $VDEC/codec_h264.c
 python3 - "$KERNEL/common/$VDEC" <<'PY'
 import sys
 d = sys.argv[1]
@@ -687,6 +687,54 @@ patch("esparser.c",
       "\t\t\t\t\t   sess->fmt_out->pixfmt == V4L2_PIX_FMT_VP9 ?\n"
       "\t\t\t\t\t   max_t(u32, SZ_16K, payload_size + SZ_8K) :\n"
       "\t\t\t\t\t   ESPARSER_MIN_PACKET_SIZE);\n")
+# H.264 freeze after a flush while the player keeps frames on screen: the driver wanted every
+# CAPTURE buffer queued before starting (canvases for all of them are programmed at resume),
+# but after a flush Codec2 reuses the same buffer set and the 1-2 frames still on screen
+# never come back until new frames are shown. Start with what is queued, minus up to three:
+# the firmware gets only the buffers queued at resume (their count in AV_SCRATCH_0) and the
+# driver maps vb2 index <-> firmware index both ways; buffers queued later are not given to
+# the firmware for the rest of the session (they just stay in the queue).
+patch("vdec.h", "\tu32 fw_idx_to_vb2_idx[32];\n",
+      "\tu32 fw_idx_to_vb2_idx[32];\n"
+      "\tu8 hk1_vb2_to_fw[VB2_MAX_FRAME];\n"
+      "\tu32 hk1_fw_bufs;\n")
+patch("vdec_helpers.c",
+      "\tint i = 0;\n\tint ret;\n\n\tv4l2_m2m_for_each_dst_buf(sess->m2m_ctx, buf) {\n",
+      "\tint i = 0;\n\tint ret;\n\n"
+      "\tmemset(sess->hk1_vb2_to_fw, 0xff, sizeof(sess->hk1_vb2_to_fw));\n"
+      "\tv4l2_m2m_for_each_dst_buf(sess->m2m_ctx, buf) {\n")
+patch("vdec_helpers.c",
+      "\t\tsess->fw_idx_to_vb2_idx[i++] = buf->vb.vb2_buf.index;\n\t}\n\n\treturn 0;\n}\n"
+      "EXPORT_SYMBOL_GPL(amvdec_set_canvases);\n",
+      "\t\tif (buf->vb.vb2_buf.index < VB2_MAX_FRAME)\n"
+      "\t\t\tsess->hk1_vb2_to_fw[buf->vb.vb2_buf.index] = i;\n"
+      "\t\tsess->fw_idx_to_vb2_idx[i++] = buf->vb.vb2_buf.index;\n\t}\n"
+      "\tsess->hk1_fw_bufs = i;\n\n"
+      "\t/* The firmware starts with all of these free: drop pending recycles. */\n"
+      "\tmutex_lock(&sess->bufs_recycle_lock);\n"
+      "\twhile (!list_empty(&sess->bufs_recycle)) {\n"
+      "\t\tstruct amvdec_buffer *rb = list_first_entry(&sess->bufs_recycle,\n"
+      "\t\t\t\t\t\t\t    struct amvdec_buffer, list);\n\n"
+      "\t\tlist_del(&rb->list);\n"
+      "\t\tkfree(rb);\n"
+      "\t}\n"
+      "\tmutex_unlock(&sess->bufs_recycle_lock);\n"
+      "\tdev_dbg(sess->core->dev, \"canvases for %d of %u buffers\\n\", i, sess->num_dst_bufs);\n\n"
+      "\treturn 0;\n}\nEXPORT_SYMBOL_GPL(amvdec_set_canvases);\n")
+patch("vdec.c",
+      "\t\t\tcodec_ops->recycle(core, tmp->vb->index);\n",
+      "\t\t\tif (tmp->vb->index < VB2_MAX_FRAME &&\n"
+      "\t\t\t    sess->hk1_vb2_to_fw[tmp->vb->index] != 0xff)\n"
+      "\t\t\t\tcodec_ops->recycle(core, sess->hk1_vb2_to_fw[tmp->vb->index]);\n")
+patch("vdec.c",
+      "\tif (fmt_out->pixfmt == V4L2_PIX_FMT_VP9) {\n",
+      "\tmemset(sess->hk1_vb2_to_fw, 0xff, sizeof(sess->hk1_vb2_to_fw));\n"
+      "\tif (fmt_out->pixfmt == V4L2_PIX_FMT_H264 && sess->num_dst_bufs > fmt_out->min_buffers + 3)\n"
+      "\t\tq->min_buffers_needed = sess->num_dst_bufs - 3;\n"
+      "\tif (fmt_out->pixfmt == V4L2_PIX_FMT_VP9) {\n")
+patch("codec_h264.c",
+      "\t\t\t\t\t     (sess->num_dst_bufs << 16) |\n",
+      "\t\t\t\t\t     (sess->hk1_fw_bufs << 16) |\n")
 PY
 git -C "$KERNEL/common" diff --stat -- $VDEC
 

@@ -244,6 +244,13 @@ int main(int argc, char** argv) {
                 printf("drain done after out #%d, flushing and continuing\n", outFrames);
                 AMediaCodec_releaseOutputBuffer(codec, ob, false);
                 AMediaCodec_flush(codec);
+                // With HK1_SEEK_US, resume from a sync frame like a real player would.
+                for (ssize_t h : held) AMediaCodec_releaseOutputBuffer(codec, h, false);
+                held.clear();
+                if (const char* su = getenv("HK1_SEEK_US")) {
+                    AMediaExtractor_seekTo(ex, atoll(su), AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+                    lastPts = -1;
+                }
                 draining = false;
                 lastOut = now_us();
                 continue;

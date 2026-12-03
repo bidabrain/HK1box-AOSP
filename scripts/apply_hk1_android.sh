@@ -64,9 +64,14 @@ fi
 chmod 0755 hk1box/hk1_wifi.sh
 
 # fstab for the TF card: same layout, other controller; no vold-managed SD (it is the system disk).
+# zram: half of RAM (yukawa's 256 MB is tiny for 4 GB), so cold app pages get compressed
+# instead of evicting code pages that would be re-read from the slow card. zram.ko is
+# loaded by init.hk1box.rc (it has no modalias, so nothing else loads it).
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
+    -e 's/zramsize=268435456/zramsize=50%/' \
     -e '/^\*\/block\/mmcblk0/d' fstab.yukawa.ab > hk1box/fstab.hk1box.ab
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
+    -e 's/zramsize=268435456/zramsize=50%/' \
     -e '/^\*\/block\/mmcblk0/d' fstab.yukawa > hk1box/fstab.hk1box
 
 python3 - "$SD_DEV" <<'PY'

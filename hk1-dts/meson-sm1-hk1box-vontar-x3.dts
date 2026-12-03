@@ -238,10 +238,13 @@
 };
 /* End: fix hcy6355 wifi module problem */
 
-/* SD card */
+/*
+ * SD card (the Android system disk when booted from TF). The factory firmware runs it at
+ * 50 MHz high-speed; 25 MHz halved every read (11 MB/s). No UHS: vqmmc is a fixed 3.3 V.
+ */
 &sd_emmc_b {
 	cap-sd-highspeed;
-	max-frequency = <25000000>;
+	max-frequency = <50000000>;
 };
 
 /* eMMC */

@@ -1,5 +1,11 @@
 # HK1 Box services (installed to /vendor/etc/init).
 
+# zram for swapon_all (late-fs): GKI builds it as a module without a modalias, so it was
+# never loaded and the box ran with no swap at all.
+on early-fs
+    insmod /vendor/lib/modules/zsmalloc.ko
+    insmod /vendor/lib/modules/zram.ko
+
 # IR remote: NEC decoder in userspace (the GKI kernel has no NEC decoder).
 service hk1_ir /vendor/bin/hk1_ir
     class main
