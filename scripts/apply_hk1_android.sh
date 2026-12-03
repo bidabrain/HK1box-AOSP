@@ -157,6 +157,12 @@ patch("device.mk", "    update_engine_client \\\n    SystemUpdaterSample\n",
 # Desktop mode switch read by the SystemUI / Launcher3 patches below.
 open("device.mk", "a").write(
     "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_PRODUCT_PROPERTIES += ro.hk1.desktop=true\nendif\n")
+# ANR timeouts x3 (input 15 s, broadcasts, services, watchdog): for a minute after boot the
+# four A55 cores are saturated (load ~7.6) and Smart Dock's main thread, busy adding its
+# dock windows, got no CPU for 5 s, so a "not responding" dialog greeted the user. This is
+# the knob AOSP uses for slow hardware (cuttlefish sets it via androidboot).
+open("device.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += ro.hw_timeout_multiplier=3\nendif\n")
 # Hardware video decoding (H.264 / VP9): the kernel's meson-vdec module (autoloaded via
 # modalias) behind external/v4l2_codec2's Codec2 HAL.
 open("device.mk", "a").write(
