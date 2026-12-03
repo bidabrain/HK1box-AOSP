@@ -735,6 +735,18 @@ patch("vdec.c",
 patch("codec_h264.c",
       "\t\t\t\t\t     (sess->num_dst_bufs << 16) |\n",
       "\t\t\t\t\t     (sess->hk1_fw_bufs << 16) |\n")
+# H.264: the first GOP after every start / seek came out wrong (the first IDR with a constant
+# luma offset, then smeared until the next IDR; any encoder, any profile), frame-exact with
+# c2.android.avc only from the second IDR on. The firmware stops on the first slice for the
+# CAPTURE setup and resumes ~200 ms later, and the core's VLD / MC / IQIDCT blocks were never
+# reset since power-up. Reset them before starting the firmware, as Amlogic's vh264 does
+# (DOS_SW_RESET0 bits 7, 6, 4): every frame then matches the software decoder.
+patch("codec_h264.c",
+      "\tamvdec_write_dos_bits(core, POWER_CTL_VLD, BIT(9) | BIT(6));\n",
+      "\tamvdec_write_dos(core, DOS_SW_RESET0, BIT(7) | BIT(6) | BIT(4));\n"
+      "\tamvdec_write_dos(core, DOS_SW_RESET0, 0);\n"
+      "\tamvdec_read_dos(core, DOS_SW_RESET0);\n\n"
+      "\tamvdec_write_dos_bits(core, POWER_CTL_VLD, BIT(9) | BIT(6));\n")
 PY
 git -C "$KERNEL/common" diff --stat -- $VDEC
 
