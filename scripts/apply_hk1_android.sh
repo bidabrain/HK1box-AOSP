@@ -190,7 +190,9 @@ s = re.sub(r"(/dev/video\d+\s+0660\s+)system(\s+camera)", r"\1media\2", s)
 open("ueventd.rc", "w").write(s)
 # Gralloc, for the hardware decoder (meson-vdec uses vb2-dma-contig and there is no IOMMU):
 # frames written by the video decoder must be physically contiguous (CMA heap), and their
-# NV12 stride must not depend on CPU-usage bits (the driver assumes ALIGN(width, 128)).
+# NV12 stride is ALIGN(width, 32) whatever the CPU-usage bits: that is the row pitch the VP9
+# (HEVC) core always writes, and the driver lays out H.264 frames the same way. Mali samples
+# it fine (gralloc already uses 16 for CPU-written YUV).
 VIDEO_DECODER = "(1ULL << 22) /* BufferUsage::VIDEO_DECODER */"
 patch("hal/gralloc/mali_gralloc_ion.cpp",
       "\n#if defined(ION_HEAP_TYPE_COMPOUND_PAGE_MASK) && GRALLOC_USE_ION_COMPOUND_PAGE_HEAP\n\telse if",
@@ -205,8 +207,12 @@ patch("hal/gralloc/mali_gralloc_ion.cpp",
 patch("hal/gralloc/mali_gralloc_bufferallocation.cpp",
       "\t\t\tif (usage & (GRALLOC_USAGE_SW_READ_MASK | GRALLOC_USAGE_SW_WRITE_MASK))\n"
       "\t\t\t{\n\t\t\t\tyv12_align = YUV_ANDROID_PLANE_ALIGN;\n",
-      "\t\t\tif ((usage & (GRALLOC_USAGE_SW_READ_MASK | GRALLOC_USAGE_SW_WRITE_MASK)) &&\n"
-      "\t\t\t    !(usage & " + VIDEO_DECODER + "))\n"
+      "\t\t\tif (usage & " + VIDEO_DECODER + ")\n"
+      "\t\t\t{\n"
+      "\t\t\t\t/* HK1 Box: meson-vdec writes rows of ALIGN(width, 32) bytes */\n"
+      "\t\t\t\tyv12_align = 32;\n"
+      "\t\t\t}\n"
+      "\t\t\telse if (usage & (GRALLOC_USAGE_SW_READ_MASK | GRALLOC_USAGE_SW_WRITE_MASK))\n"
       "\t\t\t{\n\t\t\t\tyv12_align = YUV_ANDROID_PLANE_ALIGN;\n")
 PY
 

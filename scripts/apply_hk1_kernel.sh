@@ -65,12 +65,14 @@ PY
 # meson-vdec: single-buffer NV12 capture for H.264. Android's v4l2_codec2 hands the driver one
 # gralloc (Mali) dmabuf per frame, but the driver only offered NV12M (separate Y and CbCr
 # buffers), so QBUF failed ("invalid dmabuf fd for plane 1"). The NV12 layout matches Mali
-# gralloc's NV12 for decoder buffers: stride ALIGN(w, 128), CbCr right after the luma.
+# gralloc's NV12 for decoder buffers: stride ALIGN(w, 32) (the pitch the VP9/HEVC core always
+# writes; gralloc is patched to match), CbCr right after the luma.
 # Coded height is ALIGN(h, 64) so the decoder's macroblock rows never spill into CbCr; the
 # visible size is reported through G_SELECTION.
 VDEC=drivers/staging/media/meson/vdec
 git -C "$KERNEL/common" checkout -q -- $VDEC/vdec.c $VDEC/vdec.h $VDEC/vdec_helpers.c $VDEC/vdec_platform.c \
-    $VDEC/esparser.c
+    $VDEC/esparser.c $VDEC/codec_vp9.c $VDEC/codec_hevc_common.c $VDEC/codec_hevc_common.h \
+    $VDEC/vdec_1.c $VDEC/vdec_hevc.c
 python3 - "$KERNEL/common/$VDEC" <<'PY'
 import sys
 d = sys.argv[1]
@@ -84,7 +86,7 @@ def patch(name, old, new, count=1):
 patch("vdec.h", "u32 amvdec_get_output_size(struct amvdec_session *sess);\n",
       "u32 amvdec_get_output_size(struct amvdec_session *sess);\n\n"
       "/* HK1 Box: single-buffer NV12, laid out like Mali gralloc's NV12 decoder buffers */\n"
-      "static inline u32 amvdec_nv12_stride(u32 width) { return ALIGN(width, 128); }\n"
+      "static inline u32 amvdec_nv12_stride(u32 width) { return ALIGN(width, 32); }\n"
       "static inline u32 amvdec_nv12_height(u32 height) { return ALIGN(height, 64); }\n"
       "static inline u32 amvdec_nv12_size(u32 width, u32 height)\n"
       "{\n\treturn amvdec_nv12_stride(width) * amvdec_nv12_height(height) * 3 / 2;\n}\n")
@@ -393,6 +395,298 @@ patch("vdec_platform.c",
       "\t\t.firmware_path = \"meson/vdec/g12a_h264.bin\",\n"
       "\t\t.pixfmts_cap = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_NV12M, 0 },\n",
       count=2)
+
+# VP9 (HEVC core) with single-buffer NV12 too. The HEVC core takes explicit luma and chroma
+# addresses (SAO write pointers, reference table), so the CbCr address is derived from the one
+# buffer with the same layout as H.264 / gralloc.
+patch("codec_hevc_common.h", "#include \"vdec.h\"\n",
+      "#include <media/videobuf2-dma-contig.h>\n\n#include \"vdec.h\"\n\n"
+      "/* HK1 Box: CbCr address of a capture buffer (second plane, or inside the NV12 buffer) */\n"
+      "static inline dma_addr_t codec_hevc_uv_paddr(struct amvdec_session *sess,\n"
+      "\t\t\t\t\t     struct vb2_buffer *vb)\n"
+      "{\n"
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12)\n"
+      "\t\treturn vb2_dma_contig_plane_dma_addr(vb, 0) +\n"
+      "\t\t       amvdec_nv12_stride(sess->width) * amvdec_nv12_height(sess->height);\n"
+      "\treturn vb2_dma_contig_plane_dma_addr(vb, 1);\n"
+      "}\n")
+patch("codec_hevc_common.c", "buf_uv_paddr = vb2_dma_contig_plane_dma_addr(vb, 1);",
+      "buf_uv_paddr = codec_hevc_uv_paddr(sess, vb);", count=2)
+patch("codec_hevc_common.c", "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M)\n\t\tfirst_page",
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M ||\n"
+      "\t    sess->pixfmt_cap == V4L2_PIX_FMT_NV12)\n\t\tfirst_page")
+patch("codec_vp9.c",
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M) {\n"
+      "\t\tbuf_y_paddr =\n\t\t       vb2_dma_contig_plane_dma_addr(vb, 0);\n"
+      "\t\tbuf_u_v_paddr =\n\t\t       vb2_dma_contig_plane_dma_addr(vb, 1);\n",
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M ||\n"
+      "\t    sess->pixfmt_cap == V4L2_PIX_FMT_NV12) {\n"
+      "\t\tbuf_y_paddr =\n\t\t       vb2_dma_contig_plane_dma_addr(vb, 0);\n"
+      "\t\tbuf_u_v_paddr = codec_hevc_uv_paddr(sess, vb);\n")
+patch("codec_vp9.c",
+      "\t\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M)\n"
+      "\t\t\tamvdec_write_dos_bits(core, HEVC_DBLK_CFGB, BIT(9));\n",
+      "\t\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M ||\n"
+      "\t\t    sess->pixfmt_cap == V4L2_PIX_FMT_NV12)\n"
+      "\t\t\tamvdec_write_dos_bits(core, HEVC_DBLK_CFGB, BIT(9));\n")
+# The H.264 core needs its two-plane (Y + interleaved CbCr) output mode for single-buffer NV12
+# too. It is programmed at OUTPUT stream-on, before the client picks the capture format, from
+# the session's default capture format (formats[0], the VP9 entry). That default used to be
+# NV12M, which hid this; with VP9 offering NV12 first H.264 wrote 3-plane output and stalled.
+patch("vdec_1.c",
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M)\n"
+      "\t\tamvdec_write_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));\n",
+      "\tif (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M ||\n"
+      "\t    sess->pixfmt_cap == V4L2_PIX_FMT_NV12)\n"
+      "\t\tamvdec_write_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));\n")
+for fw in ("g12a_vp9.bin", "sm1_vp9_mmu.bin"):
+    patch("vdec_platform.c",
+          "\t\t.firmware_path = \"meson/vdec/" + fw + "\",\n"
+          "\t\t.pixfmts_cap = { V4L2_PIX_FMT_NV12M, 0 },\n",
+          "\t\t.firmware_path = \"meson/vdec/" + fw + "\",\n"
+          "\t\t.pixfmts_cap = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_NV12M, 0 },\n")
+# Drain with input still queued: VP9 holds OUTPUT buffers back from the parser (the
+# num_dst_bufs throttle) so its hidden reference frames can't starve CAPTURE. When the client
+# sends V4L2_DEC_CMD_STOP while some are still waiting, upstream drains right away and the
+# parser worker then stops on should_stop, so those last frames are never decoded, LAST/EOS
+# never comes, and the player waits forever (YouTube in Fennec froze a few seconds in, at the
+# first drain). Keep feeding the queued input, and drain once it has all gone to the parser.
+patch("vdec.h", "\tbool hk1_csd_replay;\n",
+      "\tbool hk1_csd_replay;\n\tbool hk1_drain_pending;\n")
+patch("vdec.h", "u32 amvdec_get_output_size(struct amvdec_session *sess);\n",
+      "u32 amvdec_get_output_size(struct amvdec_session *sess);\n"
+      "void vdec_hk1_drain(struct amvdec_session *sess);\n")
+patch("vdec.c", "\tsess->hk1_csd_last = false;\n\tsess->hk1_csd_replay",
+      "\tsess->hk1_csd_last = false;\n\tsess->hk1_drain_pending = false;\n\tsess->hk1_csd_replay")
+patch("vdec.c",
+      "\tstruct vb2_v4l2_buffer *buf;\n\n\tif (sess->status == STATUS_RUNNING ||\n",
+      "\tstruct vb2_v4l2_buffer *buf;\n\n\tsess->hk1_drain_pending = false;\n"
+      "\tif (sess->status == STATUS_RUNNING ||\n")
+patch("vdec.c",
+      "\t\tv4l2_m2m_clear_state(sess->m2m_ctx);\n\t\tsess->should_stop = 0;\n",
+      "\t\tv4l2_m2m_clear_state(sess->m2m_ctx);\n\t\tsess->should_stop = 0;\n"
+      "\t\tsess->hk1_drain_pending = false;\n")
+patch("vdec.c",
+      "\tsess->should_stop = 1;\n\n\tv4l2_m2m_mark_stopped(sess->m2m_ctx);\n\n",
+      "\tsess->should_stop = 1;\n\n\tv4l2_m2m_mark_stopped(sess->m2m_ctx);\n\n"
+      "\t/*\n"
+      "\t * Drain from the parser worker once all queued input is in: it serialises\n"
+      "\t * with a parser write still in flight (the buffer leaves the queue before it\n"
+      "\t * is written), and runs under sess->lock so stream-off can't race it.\n"
+      "\t */\n"
+      "\tsess->hk1_drain_pending = true;\n"
+      "\tschedule_work(&sess->esparser_queue_work);\n"
+      "\treturn 0;\n"
+      "}\n\n"
+      "void vdec_hk1_drain(struct amvdec_session *sess)\n"
+      "{\n"
+      "\tstruct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;\n"
+      "\tstruct device *dev = sess->core->dev;\n\n")
+# At a drain the last VP9 frame can stay inside the parser (it keeps ~6 KiB until more data
+# pushes it out; padding didn't flush it), so its input never completes and LAST/EOS never
+# comes. Give pending frames a moment, drain, then write off anything still stuck so the drain
+# always completes (worst case one frame lost, instead of a frozen player).
+patch("vdec.c",
+      "\tif (codec_ops->drain) {\n\t\tvdec_wait_inactive(sess);\n\t\tcodec_ops->drain(sess);\n",
+      "\tif (codec_ops->drain) {\n"
+      "\t\tint i;\n\n"
+      "\t\t/* The last shown frame is only output by drain() itself */\n"
+      "\t\tfor (i = 0; i < 10 && atomic_read(&sess->esparser_queued_bufs) > 1; i++)\n"
+      "\t\t\tmsleep(10);\n"
+      "\t\tvdec_wait_inactive(sess);\n\t\tcodec_ops->drain(sess);\n"
+      "\t\tif (atomic_read(&sess->esparser_queued_bufs)) {\n"
+      "\t\t\tstruct amvdec_timestamp *ts, *tmp;\n"
+      "\t\t\tunsigned long flags;\n\n"
+      "\t\t\tdev_warn(dev, \"drain: %d frame(s) stuck in the parser, dropped\\n\",\n"
+      "\t\t\t\t atomic_read(&sess->esparser_queued_bufs));\n"
+      "\t\t\tspin_lock_irqsave(&sess->ts_spinlock, flags);\n"
+      "\t\t\tlist_for_each_entry_safe(ts, tmp, &sess->timestamps, list) {\n"
+      "\t\t\t\tlist_del(&ts->list);\n"
+      "\t\t\t\tkfree(ts);\n"
+      "\t\t\t}\n"
+      "\t\t\tspin_unlock_irqrestore(&sess->ts_spinlock, flags);\n"
+      "\t\t\tatomic_set(&sess->esparser_queued_bufs, 0);\n"
+      "\t\t}\n")
+patch("vdec.c",
+      "\t\t\tv4l2_m2m_buf_done(dst, VB2_BUF_STATE_DONE);\n\t\t}\n\t}\n\n\treturn ret;\n}\n",
+      "\t\t\tv4l2_m2m_buf_done(dst, VB2_BUF_STATE_DONE);\n\t\t}\n\t}\n}\n")
+patch("vdec.c",
+      "\tstruct amvdec_session *sess =\n"
+      "\t\tcontainer_of(file->private_data, struct amvdec_session, fh);\n"
+      "\tstruct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;\n"
+      "\tstruct device *dev = sess->core->dev;\n\tint ret;\n",
+      "\tstruct amvdec_session *sess =\n"
+      "\t\tcontainer_of(file->private_data, struct amvdec_session, fh);\n"
+      "\tstruct device *dev = sess->core->dev;\n\tint ret;\n")
+patch("esparser.c",
+      "\t\tif (sess->should_stop)\n\t\t\tbreak;\n",
+      "\t\tif (sess->should_stop && !sess->hk1_drain_pending)\n\t\t\tbreak;\n")
+patch("esparser.c",
+      "\t\tif (esparser_queue(sess, &buf->vb) < 0)\n\t\t\tbreak;\n\t}\n\tmutex_unlock(&sess->lock);\n",
+      "\t\tif (esparser_queue(sess, &buf->vb) < 0)\n\t\t\tbreak;\n\t}\n"
+      "\tif (sess->hk1_drain_pending && !v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx)) {\n"
+      "\t\tsess->hk1_drain_pending = false;\n"
+      "\t\tvdec_hk1_drain(sess);\n"
+      "\t}\n"
+      "\tmutex_unlock(&sess->lock);\n")
+patch("vdec_helpers.c",
+      "\tif (sess->should_stop &&\n\t    atomic_read(&sess->esparser_queued_bufs) <= 1) {\n",
+      "\tif (sess->should_stop && !sess->hk1_drain_pending &&\n"
+      "\t    atomic_read(&sess->esparser_queued_bufs) <= 1) {\n")
+# No CAPTURE buffer for a parsed VP9 frame: upstream logs "No dst buffer available" and drops
+# the frame without telling the firmware, so decoding stops for good. It happens right after a
+# flush (streamoff/streamon of both queues): the first header is parsed before the client has
+# queued its CAPTURE buffers again, e.g. Fennec flushing after each drain. This runs in the
+# threaded IRQ, so wait a little for the client instead.
+patch("codec_vp9.c",
+      "\tnew_frame = kzalloc(sizeof(*new_frame), GFP_KERNEL);\n\tif (!new_frame)\n\t\treturn NULL;\n\n"
+      "\tvbuf = v4l2_m2m_dst_buf_remove(sess->m2m_ctx);\n",
+      "\tnew_frame = kzalloc(sizeof(*new_frame), GFP_KERNEL);\n\tif (!new_frame)\n\t\treturn NULL;\n\n"
+      "\tfor (i = 0; i < 400 && !sess->should_stop &&\n"
+      "\t     !codec_vp9_hk1_free_dst(sess, vp9); i++)\n"
+      "\t\tusleep_range(2500, 5000);\n"
+      "\tvbuf = v4l2_m2m_dst_buf_remove(sess->m2m_ctx);\n")
+patch("codec_vp9.c",
+      "\tstruct vb2_v4l2_buffer *vbuf;\n\tstruct vp9_frame *new_frame;\n\n\tnew_frame = kzalloc",
+      "\tstruct vb2_v4l2_buffer *vbuf;\n\tstruct vp9_frame *new_frame;\n\tint i;\n\n\tnew_frame = kzalloc")
+# The frame needs a buffer that isn't still a reference (those are skipped below); with few
+# buffers in flight the only queued one can be a reference, so wait for a usable one.
+patch("codec_vp9.c",
+      "static struct vp9_frame *codec_vp9_get_new_frame(struct amvdec_session *sess)\n{\n",
+      "static bool codec_vp9_hk1_free_dst(struct amvdec_session *sess, struct codec_vp9 *vp9)\n"
+      "{\n"
+      "\tstruct v4l2_m2m_queue_ctx *q_ctx = &sess->m2m_ctx->cap_q_ctx;\n"
+      "\tstruct v4l2_m2m_buffer *b;\n"
+      "\tunsigned long flags;\n"
+      "\tbool found = false;\n\n"
+      "\tspin_lock_irqsave(&q_ctx->rdy_spinlock, flags);\n"
+      "\tlist_for_each_entry(b, &q_ctx->rdy_queue, list) {\n"
+      "\t\tif (!codec_vp9_get_frame_by_idx(vp9, b->vb.vb2_buf.index)) {\n"
+      "\t\t\tfound = true;\n"
+      "\t\t\tbreak;\n"
+      "\t\t}\n"
+      "\t}\n"
+      "\tspin_unlock_irqrestore(&q_ctx->rdy_spinlock, flags);\n"
+      "\treturn found;\n"
+      "}\n\n"
+      "static struct vp9_frame *codec_vp9_get_new_frame(struct amvdec_session *sess)\n{\n")
+# VP9 restarts need every CAPTURE buffer: start_streaming programs the HEVC reference table
+# (ANC2AXI, entry 2*idx = Y and 2*idx+1 = CbCr of buffer idx, which is how set_refs() points
+# at references) from the buffers queued at that moment, so vb2 waits for all of them. After a
+# flush Codec2 reuses the same buffer set while the player (Fennec) still holds a frame or two
+# on screen, so the last ones never arrive and decoding never restarts. Remember each buffer's
+# address when it is queued, rewrite the table by index before every frame, and let VP9 start
+# with a few buffers. (8-bit output only; 10-bit uses FBC/MMU and keeps the old path.)
+patch("vdec.h", "\tbool hk1_drain_pending;\n",
+      "\tbool hk1_drain_pending;\n"
+      "\tdma_addr_t hk1_cap_y[VB2_MAX_FRAME];\n"
+      "\tdma_addr_t hk1_cap_uv[VB2_MAX_FRAME];\n")
+patch("vdec.c",
+      "\tq->min_buffers_needed = max(fmt_out->min_buffers, sess->num_dst_bufs);\n}\n",
+      "\tq->min_buffers_needed = max(fmt_out->min_buffers, sess->num_dst_bufs);\n"
+      "\tif (fmt_out->pixfmt == V4L2_PIX_FMT_VP9) {\n"
+      "\t\t/* HK1 Box: the table is rewritten per frame (codec_hevc_hk1_write_table) */\n"
+      "\t\tq->min_buffers_needed = min_t(unsigned int, q->min_buffers_needed, 4);\n"
+      "\t\tmemset(sess->hk1_cap_y, 0, sizeof(sess->hk1_cap_y));\n"
+      "\t\tmemset(sess->hk1_cap_uv, 0, sizeof(sess->hk1_cap_uv));\n"
+      "\t}\n}\n")
+patch("vdec.c",
+      "\tv4l2_m2m_buf_queue(m2m_ctx, vbuf);\n\n\tif (!sess->streamon_out)\n\t\treturn;\n",
+      "\tv4l2_m2m_buf_queue(m2m_ctx, vbuf);\n\n"
+      "\tif (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE && vb->index < VB2_MAX_FRAME) {\n"
+      "\t\tdma_addr_t y = vb2_dma_contig_plane_dma_addr(vb, 0);\n\n"
+      "\t\tsess->hk1_cap_uv[vb->index] = sess->pixfmt_cap == V4L2_PIX_FMT_NV12 ?\n"
+      "\t\t\ty + amvdec_nv12_stride(sess->width) * amvdec_nv12_height(sess->height) :\n"
+      "\t\t\tvb->num_planes > 1 ? vb2_dma_contig_plane_dma_addr(vb, 1) : 0;\n"
+      "\t\tsess->hk1_cap_y[vb->index] = y;\n"
+      "\t}\n\n"
+      "\tif (!sess->streamon_out)\n\t\treturn;\n")
+patch("codec_hevc_common.h",
+      "void codec_hevc_setup_decode_head(struct amvdec_session *sess, int is_10bit);\n",
+      "void codec_hevc_setup_decode_head(struct amvdec_session *sess, int is_10bit);\n"
+      "void codec_hevc_hk1_write_table(struct amvdec_session *sess);\n")
+patch("codec_hevc_common.c",
+      "void codec_hevc_free_fbc_buffers(struct amvdec_session *sess,\n",
+      "/*\n"
+      " * HK1 Box: (re)write the 8-bit reference table by buffer index, from the address\n"
+      " * each CAPTURE buffer was last queued with; buffers not seen yet get the first known\n"
+      " * one (they can't be a reference before they have been decoded into).\n"
+      " */\n"
+      "void codec_hevc_hk1_write_table(struct amvdec_session *sess)\n"
+      "{\n"
+      "\tstruct amvdec_core *core = sess->core;\n"
+      "\tstruct vb2_queue *q = v4l2_m2m_get_dst_vq(sess->m2m_ctx);\n"
+      "\tu32 n = min_t(u32, q->num_buffers, VB2_MAX_FRAME);\n"
+      "\tdma_addr_t y0 = 0, uv0 = 0;\n"
+      "\tu32 i;\n\n"
+      "\tfor (i = 0; i < n; i++) {\n"
+      "\t\tif (sess->hk1_cap_y[i]) {\n"
+      "\t\t\ty0 = sess->hk1_cap_y[i];\n"
+      "\t\t\tuv0 = sess->hk1_cap_uv[i];\n"
+      "\t\t\tbreak;\n"
+      "\t\t}\n"
+      "\t}\n\n"
+      "\tamvdec_write_dos(core, HEVCD_MPP_ANC2AXI_TBL_CONF_ADDR, BIT(2) | BIT(1));\n"
+      "\tfor (i = 0; i < n; i++) {\n"
+      "\t\tbool known = sess->hk1_cap_y[i];\n\n"
+      "\t\tamvdec_write_dos(core, HEVCD_MPP_ANC2AXI_TBL_DATA,\n"
+      "\t\t\t\t (known ? sess->hk1_cap_y[i] : y0) >> 5);\n"
+      "\t\tamvdec_write_dos(core, HEVCD_MPP_ANC2AXI_TBL_DATA,\n"
+      "\t\t\t\t (known ? sess->hk1_cap_uv[i] : uv0) >> 5);\n"
+      "\t}\n"
+      "\tamvdec_write_dos(core, HEVCD_MPP_ANC2AXI_TBL_CONF_ADDR, 1);\n"
+      "}\n"
+      "EXPORT_SYMBOL_GPL(codec_hevc_hk1_write_table);\n\n"
+      "void codec_hevc_free_fbc_buffers(struct amvdec_session *sess,\n")
+patch("codec_vp9.c",
+      "\tif (codec_hevc_use_mmu(core->platform->revision, sess->pixfmt_cap,\n"
+      "\t\t\t       vp9->is_10bit))\n"
+      "\t\tcodec_hevc_fill_mmu_map(sess, &vp9->common,\n"
+      "\t\t\t\t\t&vp9->cur_frame->vbuf->vb2_buf);\n",
+      "\tif (codec_hevc_use_mmu(core->platform->revision, sess->pixfmt_cap,\n"
+      "\t\t\t       vp9->is_10bit))\n"
+      "\t\tcodec_hevc_fill_mmu_map(sess, &vp9->common,\n"
+      "\t\t\t\t\t&vp9->cur_frame->vbuf->vb2_buf);\n"
+      "\telse if (!vp9->is_10bit && core->platform->revision >= VDEC_REVISION_GXL)\n"
+      "\t\tcodec_hevc_hk1_write_table(sess);\n")
+# VP9 mid-stream corruption: the HEVC core followed the parser's write pointer live
+# (HEVC_STREAM_CONTROL bit 3, Amlogic's use_parser_vbuf_wp), so when it sat waiting for input it
+# started on a packet the parser was still writing and took a part-written frame for the whole
+# one, e.g. dropping the hidden reference frame of a 200 KB superframe; the picture stayed
+# wrong until the next key frame (verified against c2.android.vp9.decoder frame by frame).
+# For VP9, move the HEVC write pointer by hand, and only once a packet is written. The parser
+# keeps up to ~6 KiB back until more data pushes it on, so pad every VP9 packet with at least
+# 8 KiB of zeros (the firmware skips them) so all of its data is in the VIFIFO by then.
+patch("vdec_hevc.c",
+      "\tamvdec_write_dos(core, HEVC_STREAM_CONTROL,\n"
+      "\t\t\t amvdec_read_dos(core, HEVC_STREAM_CONTROL) | BIT(3));\n",
+      "\tif (sess->fmt_out->pixfmt != V4L2_PIX_FMT_VP9)\n"
+      "\t\tamvdec_write_dos(core, HEVC_STREAM_CONTROL,\n"
+      "\t\t\t\t amvdec_read_dos(core, HEVC_STREAM_CONTROL) | BIT(3));\n")
+patch("esparser.c", "#include \"dos_regs.h\"\n", "#include \"dos_regs.h\"\n#include \"hevc_regs.h\"\n")
+patch("esparser.c",
+      "\tif (!config_only)\n\t\tatomic_inc(&sess->esparser_queued_bufs);\n",
+      "\tif (sess->fmt_out->pixfmt == V4L2_PIX_FMT_VP9)\n"
+      "\t\tamvdec_write_dos(core, HEVC_STREAM_WR_PTR,\n"
+      "\t\t\t\t amvdec_read_parser(core, PARSER_VIDEO_WP));\n"
+      "\tif (!config_only)\n\t\tatomic_inc(&sess->esparser_queued_bufs);\n")
+patch("esparser.c",
+      "\t\t\t\t   struct vb2_buffer *vb,\n\t\t\t\t   u32 payload_size)\n{\n"
+      "\tu32 pad_size = 0;\n\tu8 *vaddr = vb2_plane_vaddr(vb, 0);\n\n"
+      "\tif (payload_size < ESPARSER_MIN_PACKET_SIZE) {\n"
+      "\t\tpad_size = ESPARSER_MIN_PACKET_SIZE - payload_size;\n",
+      "\t\t\t\t   struct vb2_buffer *vb,\n\t\t\t\t   u32 payload_size, u32 min_size)\n{\n"
+      "\tu32 pad_size = 0;\n\tu8 *vaddr = vb2_plane_vaddr(vb, 0);\n\n"
+      "\tif (min_size + SEARCH_PATTERN_LEN > vb2_plane_size(vb, 0))\n"
+      "\t\tmin_size = ESPARSER_MIN_PACKET_SIZE;\n"
+      "\tif (payload_size < min_size) {\n"
+      "\t\tpad_size = min_size - payload_size;\n")
+patch("esparser.c",
+      "\tpad_size = esparser_pad_start_code(core, vb, payload_size);\n",
+      "\tpad_size = esparser_pad_start_code(core, vb, payload_size,\n"
+      "\t\t\t\t\t   sess->fmt_out->pixfmt == V4L2_PIX_FMT_VP9 ?\n"
+      "\t\t\t\t\t   max_t(u32, SZ_16K, payload_size + SZ_8K) :\n"
+      "\t\t\t\t\t   ESPARSER_MIN_PACKET_SIZE);\n")
 PY
 git -C "$KERNEL/common" diff --stat -- $VDEC
 

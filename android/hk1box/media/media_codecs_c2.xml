@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- HK1 Box hardware decoders: mainline meson-vdec (V4L2 stateful) via external/v4l2_codec2.
-     SM1 decodes H.264 in hardware here; everything else stays on the c2.android software
+     SM1 decodes H.264 and VP9 in hardware here; everything else stays on the c2.android software
      codecs from media_codecs.xml. -->
 <MediaCodecs>
     <Decoders>
@@ -14,7 +14,17 @@
             <Limit name="performance-point-1920x1080" range="60-60" />
             <Feature name="adaptive-playback" />
         </MediaCodec>
-        <!-- VP9 stays on the software decoder until the driver's VP9 path supports the
-             single-buffer NV12 that gralloc buffers need (it only does NV12M). -->
+        <!-- VP9 profile 0 (8-bit). Capped at 1080p: the display is 1080p and 4K frames
+             would need far more CMA. -->
+        <MediaCodec name="c2.v4l2.vp9.decoder" type="video/x-vnd.on2.vp9">
+            <Limit name="size" min="16x16" max="1920x1088" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" min="1" max="489600" />
+            <Limit name="bitrate" range="1-62500000" />
+            <Limit name="concurrent-instances" max="2" />
+            <Limit name="performance-point-1920x1080" range="60-60" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
     </Decoders>
 </MediaCodecs>
