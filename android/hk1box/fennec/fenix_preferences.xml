@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="pref_key_is_first_run" value="false" />
+    <boolean name="pref_key_terms_accepted" value="true" />
+    <int name="pref_key_terms_accepted_version" value="5" />
+    <long name="pref_key_terms_accepted_date" value="1796178729819" />
+    <long name="pref_key_onboarding_completed_timestamp" value="1796178738311" />
+    <boolean name="pref_key_is_first_splash_screen_shown" value="true" />
+    <boolean name="pref_key_app_is_onboarding_set_as_default_displayed" value="true" />
+    <boolean name="pref_key_return_to_browser" value="true" />
+    <boolean name="pref_key_follow_device_theme" value="true" />
+    <boolean name="pref_key_toolbar_bottom" value="false" />
+</map>

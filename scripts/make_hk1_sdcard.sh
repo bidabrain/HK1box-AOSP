@@ -9,7 +9,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PRODUCT="${PRODUCT_OUT:-$HOME/android/aosp-yukawa/out/target/product/yukawa}"
-UBOOT="$REPO/out/uboot-hk1/u-boot.bin"
+UBOOT="$REPO/out/uboot-hk1-tf/u-boot.bin"
 TABLE="$REPO/scripts/hk1_partitions.txt"
 SIZE="${1:-28G}"
 WORK="$HOME/android/sdcard"

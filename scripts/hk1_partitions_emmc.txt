@@ -1,0 +1,18 @@
+# HK1 Box eMMC layout (GPT, backup header only) -- used by build_uboot_hk1.sh (HK1_STORAGE=emmc)
+# and make_hk1_emmc.sh. name  size  [start]
+# The first 1494 MiB keep the stock Amlogic layout untouched: bootloader (user area, LBA 1),
+# reserved/partition table (36 MiB), env (1236 MiB), logo, recovery, misc, ... tee (ends 1486 MiB).
+# Ours starts where SlimBOX's vendor partition started.
+hk1uboot  4M     1494M  # raw u-boot.bin, read by the stock u-boot with "mmc read"
+logo      2M
+misc      512K
+frp       512K
+dtbo_a    8M
+dtbo_b    8M
+vbmeta_a  512K
+vbmeta_b  512K
+boot_a    64M
+boot_b    64M
+super     3072M  # = BOARD_SUPER_PARTITION_SIZE
+metadata  16M
+userdata  -

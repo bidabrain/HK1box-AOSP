@@ -87,6 +87,28 @@ EOF
       chcon -R "$ctx" "$top"
     fi
   fi
+  # Fennec: seed its profile with the HK1 settings (hardware video, compositor) and skip the
+  # first-run screens, before it is ever started. GeckoView picks up profiles.ini as is.
+  FENNEC=org.mozilla.fennec_fdroid
+  FSRC=/product/hk1/fennec
+  fdir=/data/data/$FENNEC
+  if pm path "$FENNEC" >/dev/null 2>&1 && [ -d "$fdir" ] && [ ! -e "$fdir/files/mozilla" ]; then
+    owner=$(stat -c %u:%g "$fdir")
+    ctx=$(stat -c %C "$fdir")
+    mkdir -p "$fdir/files/mozilla/hk1.default" "$fdir/shared_prefs"
+    printf '[General]\nStartWithLastProfile=1\nVersion=2\n\n[Profile0]\nName=default\nIsRelative=1\nPath=hk1.default\nDefault=1\n' \
+      > "$fdir/files/mozilla/profiles.ini"
+    cp "$FSRC/user.js" "$fdir/files/mozilla/hk1.default/user.js"
+    cp "$FSRC/fenix_preferences.xml" "$FSRC/fenix.onboarding.xml" "$fdir/shared_prefs/"
+    chown -R "$owner" "$fdir/files" "$fdir/shared_prefs"
+    chmod 0771 "$fdir/files" "$fdir/shared_prefs"
+    chmod 0700 "$fdir/files/mozilla" "$fdir/files/mozilla/hk1.default"
+    chmod 0600 "$fdir/files/mozilla/profiles.ini" "$fdir/files/mozilla/hk1.default/user.js" \
+      "$fdir"/shared_prefs/*.xml
+    chcon -R "$ctx" "$fdir/files" "$fdir/shared_prefs"
+    cmd role add-role-holder android.app.role.BROWSER "$FENNEC" >/dev/null 2>&1
+    log "first boot: Fennec profile seeded"
+  fi
   setprop persist.hk1.preinstall_done 1
   log "first boot: bundled apps installed"
 fi

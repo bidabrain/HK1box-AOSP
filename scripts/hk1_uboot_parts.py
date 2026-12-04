@@ -12,11 +12,12 @@ BOOTABLE = {"boot_a", "boot_b", "metadata"}
 
 
 def read_table(path):
+    """rows of (name, size, start); start is given for the first partition only (default 1M)."""
     rows = []
     for line in open(path):
         fields = line.split("#")[0].split()
         if fields:
-            rows.append((fields[0], fields[1]))
+            rows.append((fields[0], fields[1], fields[2] if len(fields) > 2 else None))
     return rows
 
 
@@ -24,8 +25,8 @@ def main():
     header, table = sys.argv[1], sys.argv[2]
     lines = ['#define PARTS_DEFAULT \\', '\t"uuid_disk=${uuid_gpt_disk};" \\']
     rows = read_table(table)
-    for i, (name, size) in enumerate(rows):
-        start = ",start=1M" if i == 0 else ""
+    for i, (name, size, first) in enumerate(rows):
+        start = f",start={first or '1M'}" if i == 0 else ""
         extra = ",bootable" if name in BOOTABLE else ""
         tail = " \\" if i < len(rows) - 1 else ""
         lines.append(f'\t"name={name}{start},size={size}{extra},uuid=${{uuid_gpt_{name}}};"{tail}')

@@ -10,7 +10,15 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 AOSP="${AOSP_SRC:-$HOME/android/aosp-yukawa}"
 DEV="$AOSP/device/amlogic/yukawa"
 FW="$REPO/out/hk1-firmware/brcm"
-SD_DEV="soc/ffe05000.sd"   # the 6.1 DT names this node sd@ffe05000 (seen in the kernel log)
+# HK1_STORAGE=tf (default): Android on the TF card, eMMC untouched.
+# HK1_STORAGE=emmc: Android on the eMMC after the stock bootloader area (make_hk1_emmc.sh);
+#   the TF card is then an ordinary SD card.
+HK1_STORAGE="${HK1_STORAGE:-tf}"
+case "$HK1_STORAGE" in
+  tf)   SD_DEV="soc/ffe05000.sd" ;;   # the 6.1 DT names this node sd@ffe05000 (kernel log)
+  emmc) SD_DEV="soc/ffe07000.mmc" ;;
+  *) echo "unknown HK1_STORAGE=$HK1_STORAGE" >&2; exit 1 ;;
+esac
 
 [ -s "$FW/brcmfmac4339-sdio.bin" ] || bash "$REPO/scripts/extract_hk1_firmware.sh"
 
@@ -22,8 +30,8 @@ cp "$FW"/* hk1box/brcm/
 # android-info.txt for fastboot update checks (TARGET_BOARD_INFO_FILE uses the board name)
 printf 'require board=hk1box\n' > board-info/board-info-hk1box.txt
 # device.mk copies bootloader/u-boot_k$(TARGET_DEV_BOARD)_ab.bin into the product output.
-UBOOT="$REPO/out/uboot-hk1/u-boot.bin"
-[ -s "$UBOOT" ] || bash "$REPO/scripts/build_uboot_hk1.sh"
+UBOOT="$REPO/out/uboot-hk1-$HK1_STORAGE/u-boot.bin"
+[ -s "$UBOOT" ] || HK1_STORAGE="$HK1_STORAGE" bash "$REPO/scripts/build_uboot_hk1.sh"
 cp "$UBOOT" bootloader/u-boot_khk1box_ab.bin
 # Headless box: trust this PC's adb key and listen for adb on TCP 5555 from first boot.
 ADBKEY="${ADB_PUBKEY:-/mnt/c/Users/$(cmd.exe /c echo %USERNAME% 2>/dev/null | tr -d '\r')/.android/adbkey.pub}"
@@ -67,16 +75,20 @@ chmod 0755 hk1box/hk1_wifi.sh
 # zram: half of RAM (yukawa's 256 MB is tiny for 4 GB), so cold app pages get compressed
 # instead of evicting code pages that would be re-read from the slow card. zram.ko is
 # loaded by init.hk1box.rc (it has no modalias, so nothing else loads it).
+# On eMMC the TF card stays an ordinary vold-managed SD card (yukawa's mmcblk0 line).
+SDLINE='/^\*\/block\/mmcblk0/d'
+[ "$HK1_STORAGE" = emmc ] && SDLINE='s/^$//'
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
     -e 's/zramsize=268435456/zramsize=50%/' \
-    -e '/^\*\/block\/mmcblk0/d' fstab.yukawa.ab > hk1box/fstab.hk1box.ab
+    -e "$SDLINE" fstab.yukawa.ab > hk1box/fstab.hk1box.ab
 sed -e "s#/dev/block/platform/soc/ffe07000.mmc/#/dev/block/platform/$SD_DEV/#" \
     -e 's/zramsize=268435456/zramsize=50%/' \
-    -e '/^\*\/block\/mmcblk0/d' fstab.yukawa > hk1box/fstab.hk1box
+    -e "$SDLINE" fstab.yukawa > hk1box/fstab.hk1box
 
-python3 - "$SD_DEV" <<'PY'
+python3 - "$SD_DEV" "$HK1_STORAGE" <<'PY'
 import re, sys
 sd = sys.argv[1]
+storage = sys.argv[2]
 
 def patch(path, old, new, count=1):
     s = open(path).read()
@@ -100,6 +112,11 @@ patch("BoardConfig.mk",
       "BOARD_KERNEL_CMDLINE += androidboot.boot_devices=soc/ffe07000.mmc \n",
       "ifeq ($(TARGET_HK1BOX), true)\nBOARD_KERNEL_CMDLINE += androidboot.boot_devices=" + sd + "\n"
       "else\nBOARD_KERNEL_CMDLINE += androidboot.boot_devices=soc/ffe07000.mmc\nendif\n")
+# eMMC install: the stock bootloader sits where the primary GPT would go, so the eMMC only
+# carries a protective MBR and the backup GPT at its end; "gpt" makes the kernel accept that
+# (it then reads the alternate GPT).
+if storage == "emmc":
+    open("BoardConfig.mk", "a").write("\nifeq ($(TARGET_HK1BOX), true)\nBOARD_KERNEL_CMDLINE += gpt\nendif\n")
 patch("BoardConfig.mk",
       "TARGET_RECOVERY_FSTAB := device/amlogic/yukawa/fstab.yukawa\nendif\n",
       "TARGET_RECOVERY_FSTAB := device/amlogic/yukawa/fstab.yukawa\nendif\n"
@@ -128,6 +145,9 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
+      "    $(LOCAL_PATH)/hk1box/fennec/user.js:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/user.js \\\n"
+      "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.xml \\\n"
+      "    $(LOCAL_PATH)/hk1box/fennec/fenix.onboarding.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix.onboarding.xml \\\n"
       "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
       "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app\n"
       "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock hk1_upload HK1Upload\n"
@@ -515,6 +535,34 @@ for old, new in (
     s = s.replace(old, new)
 open(p, "w").write(s)
 PY
+# First-stage init: only take a named partition from a boot device. BlockDevInitializer matched
+# the required partitions ("super", ...) by name on any disk; with Android on the eMMC and our
+# TF card (same partition names) inserted, it took the card's "super", no by-name link was made
+# for it (not a boot device), the eMMC's was never looked at, and init rebooted to the bootloader.
+BDI=system/core/init/block_dev_initializer.cpp
+git -C system/core checkout -q -- "${BDI#system/core/}"
+python3 - "$BDI" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ('    LOG(VERBOSE) << __PRETTY_FUNCTION__ << ": found partition: " << name;\n')
+new = ('    // HK1 Box: a same-named partition on another disk (e.g. an SD card) is not the one.\n'
+       '    if (!uevent.partition_name.empty()) {\n'
+       '        auto links = device_handler_->GetBlockDeviceSymlinks(uevent);\n'
+       '        auto by_name = "/dev/block/by-name/" + uevent.partition_name;\n'
+       '        if (std::find(links.begin(), links.end(), by_name) == links.end()) {\n'
+       '            LOG(INFO) << "Skipping partition " << name << " at " << uevent.path\n'
+       '                      << ": not on a boot device";\n'
+       '            return ListenerAction::kContinue;\n'
+       '        }\n'
+       '    }\n\n' + old)
+assert s.count(old) == 1, old
+s = s.replace(old, new)
+if "#include <algorithm>" not in s:
+    s = "#include <algorithm>\n" + s
+open(p, "w").write(s)
+PY
+git -C system/core diff --stat
 git -C external/v4l2_codec2 diff --stat
 git -C frameworks/base diff --stat
 git -C packages/apps/Launcher3 diff --stat
