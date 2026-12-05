@@ -824,7 +824,54 @@ patch("esparser.c", "\tmutex_lock(&sess->lock);\n\tv4l2_m2m_for_each_src_buf_saf
       "\t\treturn;\n"
       "\t}\n"
       "\tv4l2_m2m_for_each_src_buf_safe(sess->m2m_ctx, buf, n) {\n")
+# VP9 hidden (alt-ref) frames are kept in the driver's frame list, never shown. When the next
+# hidden frame came, the driver dropped the oldest hidden frame without asking whether it was
+# still a reference: YouTube's encodes keep the previous alt-ref as GOLDEN, so every later
+# frame lost that reference ("couldn't find VP9 ref N" in dmesg) and showed blocky mosaic
+# until the next key frame. Free a hidden frame only once no reference slot points at it,
+# and check on every frame so such buffers still go back to the decoder promptly.
+patch("codec_vp9.c", r'''	list_for_each_entry(tmp, &vp9->ref_frames_list, list) {
+		if (tmp->show)
+			continue;
+
+		pr_debug("rm noshow: %u\n", tmp->index);
+		v4l2_m2m_buf_queue(sess->m2m_ctx, tmp->vbuf);
+		list_del(&tmp->list);
+		kfree(tmp);
+		vp9->frames_num--;
+		return;
+	}
+''', r'''	struct vp9_frame *n;
+	int i;
+
+	list_for_each_entry_safe(tmp, n, &vp9->ref_frames_list, list) {
+		bool ref = false;
+
+		if (tmp->show || tmp == vp9->cur_frame || tmp == vp9->prev_frame)
+			continue;
+		for (i = 0; i < REF_FRAMES; ++i)
+			if (vp9->ref_frame_map[i] == tmp->index)
+				ref = true;
+		if (ref)
+			continue;
+
+		pr_debug("rm noshow: %u\n", tmp->index);
+		v4l2_m2m_buf_queue(sess->m2m_ctx, tmp->vbuf);
+		list_del(&tmp->list);
+		kfree(tmp);
+		vp9->frames_num--;
+	}
+''')
+patch("codec_vp9.c", "\tif (!param->p.show_frame)\n\t\tcodec_vp9_rm_noshow_frame(sess);\n",
+      "\tcodec_vp9_rm_noshow_frame(sess);\n")
 PY
+# Debug builds only (HK1_VDEC_DEBUG=1): compile the decoder's pr_debug/dev_dbg traces in; the
+# GKI kernel has no dynamic debug for modules. Output goes to dmesg at KERN_DEBUG.
+if [ "${HK1_VDEC_DEBUG:-0}" = 1 ]; then
+  for f in codec_vp9.c vdec_helpers.c vdec.c; do
+    sed -i '1i #define DEBUG' "$KERNEL/common/$VDEC/$f"
+  done
+fi
 git -C "$KERNEL/common" diff --stat -- $VDEC
 
 # meson DRM: OSD2 as a second (overlay) plane on G12A/SM1, EXPERIMENTAL, only with HK1_OSD2=1.

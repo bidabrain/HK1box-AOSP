@@ -610,14 +610,16 @@ git -C frameworks/native diff --stat
 #  - BufferInfoMaliMeson took only HW_FB buffers (the client target); every layer buffer the
 #    gralloc put in the CMA heap (HW_COMPOSER usage) is contiguous, so OSD1/OSD2 can scan it.
 #  - the VD1 video plane takes no RGB, but counted as a free plane: the backend then planned
-#    one layer too many on hardware and every test commit failed. Leave it out.
+#    one layer too many on hardware and every test commit failed. It is listed last, not
+#    counted, and only takes YUV layers: the hardware decoder's NV12 output (SmartTube,
+#    ExoPlayer apps) goes on VD1 under the client target, with no GPU conversion.
 #  - "underlay" plan (backend/Backend.cpp): the window whose buffer keeps changing goes on OSD1
 #    under the GPU-composed client target on OSD2, so scrolling needs no GPU composition.
 HWB=external/drm_hwcomposer/bufferinfo/legacy/BufferInfoMaliMeson.cpp
 HWP=external/drm_hwcomposer/drm/DrmDisplayPipeline.cpp
 git -C external/drm_hwcomposer checkout -q -- "${HWB#external/drm_hwcomposer/}" "${HWP#external/drm_hwcomposer/}" \
   backend/Backend.cpp hwc2_device/HwcDisplay.h hwc2_device/HwcDisplay.cpp \
-  hwc2_device/HwcLayer.h hwc2_device/HwcLayer.cpp
+  hwc2_device/HwcLayer.h hwc2_device/HwcLayer.cpp compositor/DrmKmsPlan.cpp
 if [ "${HK1_OSD2:-0}" = 1 ]; then
 python3 - external/drm_hwcomposer <<'PY'
 import sys
@@ -770,17 +772,91 @@ new = ("  /* HK1 Box: CMA (contiguous) buffers can be scanned out too */\n"
        "      !(hnd->flags & private_handle_t::PRIV_FLAGS_USES_ION_DMA_HEAP))\n"
        "    return {};\n")
 assert s.count(old) == 1, old
+s = s.replace(old, new)
+# the hardware video decoder's output (gralloc NV12, one buffer: Y rows of byte_stride, then
+# the CbCr plane at byte_stride * height, as meson-vdec writes it) goes to the VD1 plane
+old = "  uint32_t fmt = ConvertHalFormatToDrm(hnd->req_format);\n"
+new = ("  /* HK1 Box: hardware video decoder output, for the VD1 plane */\n"
+       "  if ((hnd->internal_format & MALI_GRALLOC_INTFMT_FMT_MASK) ==\n"
+       "      MALI_GRALLOC_FORMAT_INTERNAL_NV12) {\n"
+       "    BufferInfo nv{};\n"
+       "    nv.width = hnd->width;\n"
+       "    nv.height = hnd->height;\n"
+       "    nv.format = DRM_FORMAT_NV12;\n"
+       "    nv.prime_fds[0] = nv.prime_fds[1] = hnd->share_fd;\n"
+       "    nv.pitches[0] = nv.pitches[1] = hnd->byte_stride;\n"
+       "    nv.offsets[0] = 0;\n"
+       "    nv.offsets[1] = hnd->byte_stride * hnd->height;\n"
+       "    return nv;\n"
+       "  }\n\n" + old)
+assert s.count(old) == 1, old
 open(b, "w").write(s.replace(old, new))
+# overlay planes: the RGB ones first, YUV-only ones (VD1) last
 s = open(p).read()
-old = "        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY) {\n"
-new = ("        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY &&\n"
-       "            plane->IsFormatSupported(DRM_FORMAT_ARGB8888)) { /* HK1: not VD1 */\n")
+old = ("    for (const auto &plane : device->GetPlanes()) {\n"
+       "      if (plane->IsCrtcSupported(*crtc->Get())) {\n"
+       "        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY) {\n")
+new = ("    /* HK1 Box: RGB overlays first, YUV-only ones (VD1) last; only YUV layers get those */\n"
+       "    for (int pass = 0; pass < 2; pass++)\n"
+       "    for (const auto &plane : device->GetPlanes()) {\n"
+       "      if (plane->IsCrtcSupported(*crtc->Get())) {\n"
+       "        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY &&\n"
+       "            plane->IsFormatSupported(DRM_FORMAT_ARGB8888) == (pass == 0)) {\n")
 assert s.count(old) == 1, old
 s = s.replace(old, new)
 old = '#include "DrmPlane.h"\n'
 assert s.count(old) == 1
 s = s.replace(old, old + "\n#include <drm/drm_fourcc.h>\n")
 open(p, "w").write(s)
+PY
+python3 - external/drm_hwcomposer <<'PY'
+import sys
+d = sys.argv[1]
+
+def patch(f, old, new):
+    p = f"{d}/{f}"
+    s = open(p).read()
+    assert s.count(old) == 1, (f, old)
+    open(p, "w").write(s.replace(old, new))
+
+# the generic backend sizes its plan by the planes that can take an RGB layer
+patch("backend/Backend.cpp", "  size_t avail_planes = planes.size();\n",
+      "  size_t avail_planes = 0;\n"
+      "  for (auto &p : planes) /* HK1 Box: not the YUV-only VD1 */\n"
+      "    if (p->Get()->IsFormatSupported(DRM_FORMAT_ARGB8888))\n"
+      "      avail_planes++;\n")
+patch("backend/Backend.cpp", "#include <climits>\n", "#include <climits>\n\n#include <drm/drm_fourcc.h>\n")
+# a YUV layer takes the first YUV-only plane that fits (VD1 lies under all OSD planes) and
+# leaves the RGB planes alone; RGB layers take the RGB planes in order, as before
+patch("compositor/DrmKmsPlan.cpp", r'''    /* Skip unsupported planes */
+    do {
+      if (avail_planes.empty()) {
+        return {};
+      }
+
+      plane = *avail_planes.begin();
+      avail_planes.erase(avail_planes.begin());
+    } while (!plane->Get()->IsValidForLayer(&dhl));
+''', r'''    /* HK1 Box: YUV layers only on YUV-only planes (VD1), RGB layers on the RGB ones */
+    const uint32_t f = dhl.bi ? dhl.bi->format : 0;
+    const bool yuv = f == DRM_FORMAT_NV12 || f == DRM_FORMAT_NV21 || f == DRM_FORMAT_YVU420;
+    auto it = avail_planes.begin();
+    for (;;) {
+      if (it == avail_planes.end()) {
+        return {};
+      }
+      const bool rgb_plane = (*it)->Get()->IsFormatSupported(DRM_FORMAT_ARGB8888);
+      if (rgb_plane != yuv && (*it)->Get()->IsValidForLayer(&dhl))
+        break;
+      if (rgb_plane && !yuv)
+        it = avail_planes.erase(it); /* skipped: later layers must sit higher */
+      else
+        ++it;
+    }
+    plane = *it;
+    avail_planes.erase(it);
+''')
+patch("compositor/DrmKmsPlan.cpp", '#include "DrmKmsPlan.h"\n', '#include "DrmKmsPlan.h"\n\n#include <drm/drm_fourcc.h>\n')
 PY
 fi
 git -C external/drm_hwcomposer diff --stat
