@@ -4,3 +4,4 @@ out/
 *.PARTITION
 *.raw
 *.simg
+__pycache__/

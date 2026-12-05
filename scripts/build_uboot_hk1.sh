@@ -46,11 +46,16 @@ sed -e 's/^CONFIG_SYS_BOARD=.*/CONFIG_SYS_BOARD="sei610"/' \
     -e '/^CONFIG_SYS_MMC_ENV_DEV=/d' -e '/^CONFIG_SYS_MMC_ENV_PART=/d' \
     -e "s/^CONFIG_FASTBOOT_FLASH_MMC_DEV=.*/CONFIG_FASTBOOT_FLASH_MMC_DEV=$MMCDEV/" \
     configs/khadas-vim3l_android_ab_defconfig > configs/hk1box_android_ab_defconfig
-# Debug hook (no serial port on the box): before booting, run hk1.scr from the TF card's
-# FAT partition if present. Read-only on the card; edit hk1.scr to change diagnostics.
+# Quiet boot: no u-boot text on the HDMI screen (serial only; the box has no serial port).
+sed -i 's/#define STDOUT_CFG "vidconsole,serial"/#define STDOUT_CFG "serial"/' include/configs/meson64.h
+grep -q '#define STDOUT_CFG "serial"' include/configs/meson64.h
+# preboot: 1. show the boot logo (BMP in the 'logo' partition, centred; no GPT check, which
+#             fails with the backup-GPT-only eMMC layout);
+#          2. debug hook: run hk1.scr from the TF card's FAT partition if present, with the u-boot
+#             console back on the screen (read-only on the card).
 cat >> configs/hk1box_android_ab_defconfig <<'EOF'
 CONFIG_USE_PREBOOT=y
-CONFIG_PREBOOT="for d in 1 0; do if fatload mmc ${d}:1 0x8000000 hk1.scr; then echo hk1.scr from mmc ${d}; setenv hk1dev ${d}; source 0x8000000; fi; done"
+CONFIG_PREBOOT="if part start mmc ${mmcdev} logo hk1_ls && part size mmc ${mmcdev} logo hk1_lz && mmc dev ${mmcdev} && mmc read 0x10000000 ${hk1_ls} ${hk1_lz}; then bmp display 0x10000000 m m; fi; for d in 1 0; do if fatload mmc ${d}:1 0x8000000 hk1.scr; then setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo hk1.scr from mmc ${d}; setenv hk1dev ${d}; source 0x8000000; fi; done"
 EOF
 
 export CROSS_COMPILE=aarch64-linux-gnu-

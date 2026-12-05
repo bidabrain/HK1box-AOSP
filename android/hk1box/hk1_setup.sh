@@ -100,6 +100,11 @@ EOF
       > "$fdir/files/mozilla/profiles.ini"
     cp "$FSRC/user.js" "$fdir/files/mozilla/hk1.default/user.js"
     cp "$FSRC/fenix_preferences.xml" "$FSRC/fenix.onboarding.xml" "$fdir/shared_prefs/"
+    # Settings Fennec keeps in DataStore: "Always request desktop site" off (desktop_browsing_key_2
+    # = false), so sites, YouTube included, serve their faster mobile pages.
+    mkdir -p "$fdir/files/datastore"
+    cp "$FSRC/fenix_preferences.preferences_pb" "$fdir/files/datastore/"
+    chmod 0600 "$fdir/files/datastore/fenix_preferences.preferences_pb"
     chown -R "$owner" "$fdir/files" "$fdir/shared_prefs"
     chmod 0771 "$fdir/files" "$fdir/shared_prefs"
     chmod 0700 "$fdir/files/mozilla" "$fdir/files/mozilla/hk1.default"

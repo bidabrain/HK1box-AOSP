@@ -6,6 +6,21 @@ on early-fs
     insmod /vendor/lib/modules/zsmalloc.ko
     insmod /vendor/lib/modules/zram.ko
 
+# GPU at full clock: with simple_ondemand the Mali-G31 idled at 125 MHz while apps waited on
+# SurfaceFlinger's GPU composition, which then ran slow (it ramps only on its own load).
+on boot
+    write /sys/class/devfreq/ffe40000.gpu/governor performance
+
+on property:sys.boot_completed=1
+    write /sys/class/devfreq/ffe40000.gpu/governor performance
+
+# Wi-Fi power save off (mains-powered box); re-applied when the framework turns it back on.
+service hk1_wifi_ps /vendor/bin/hk1_wifi_ps.sh
+    class late_start
+    user root
+    group root wifi
+    seclabel u:r:hk1:s0
+
 # IR remote: NEC decoder in userspace (the GKI kernel has no NEC decoder).
 service hk1_ir /vendor/bin/hk1_ir
     class main

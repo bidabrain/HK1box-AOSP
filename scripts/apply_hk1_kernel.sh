@@ -747,8 +747,450 @@ patch("codec_h264.c",
       "\tamvdec_write_dos(core, DOS_SW_RESET0, 0);\n"
       "\tamvdec_read_dos(core, DOS_SW_RESET0);\n\n"
       "\tamvdec_write_dos_bits(core, POWER_CTL_VLD, BIT(9) | BIT(6));\n")
+# H.264 live streams (HLS via a browser): a frame whose bitstream offset lies before every
+# pending timestamp record (it starts in a config-only buffer, e.g. AUD/SEI sent on its own,
+# which gets no record) came back with timestamp 0; Codec2 found no work for it ("bitstreamId=0
+# not found"), errored and the page reported a decode failure. Give such a frame the oldest
+# pending record: its picture data follows right after.
+patch("vdec_helpers.c",
+      "\tif (!match) {\n\t\tdev_err(dev, \"Buffer %u done but can't match offset (%08X)\\n\",\n",
+      "\tif (!match && !list_empty(&sess->timestamps)) {\n"
+      "\t\tmatch = list_first_entry(&sess->timestamps, struct amvdec_timestamp, list);\n"
+      "\t\tdev_dbg(dev, \"offset %08X before the first record %08X: using it\\n\",\n"
+      "\t\t\toffset, match->offset);\n"
+      "\t}\n\n"
+      "\tif (!match) {\n\t\tdev_err(dev, \"Buffer %u done but can't match offset (%08X)\\n\",\n")
+# The decoder core serves one session at a time. A browser keeps the decoder of a finished or
+# paused player open while the next video starts its own (YouTube's mobile site: the ad's
+# player), so the new session's STREAMON/QBUF got -EBUSY, Codec2 refused a third instance and
+# the page hung on its first frame. Hand the core over when its owner has had no decoder
+# interrupt for 500 ms: the owner is stopped like on STREAMOFF and marked preempted. If it is
+# fed again it returns its input with an error (it never touches the hardware), and its client
+# re-creates the decoder, which may take the core back the same way.
+patch("vdec.h", "\tbool hk1_drain_pending;\n", "\tbool hk1_drain_pending;\n\tbool hk1_preempted;\n")
+patch("vdec.c", "static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)\n{\n",
+      "static bool vdec_hk1_preempt(struct amvdec_session *sess);\n\n"
+      "static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)\n{\n")
+patch("vdec.c", "\tif (core->cur_sess && core->cur_sess != sess) {\n\t\tret = -EBUSY;\n",
+      "\tif (core->cur_sess && core->cur_sess != sess && !vdec_hk1_preempt(sess)) {\n\t\tret = -EBUSY;\n")
+patch("vdec.c", "\tsess->hk1_csd_last = false;\n\tsess->hk1_drain_pending = false;\n",
+      "\tsess->hk1_csd_last = false;\n\tsess->hk1_drain_pending = false;\n\tsess->hk1_preempted = false;\n")
+patch("vdec.c", "static void vdec_stop_streaming(struct vb2_queue *q)\n{\n", r'''/* HK1 Box: give the core to @sess if its owner is idle (see apply_hk1_kernel.sh) */
+static bool vdec_hk1_preempt(struct amvdec_session *sess)
+{
+	struct amvdec_core *core = sess->core;
+	struct amvdec_session *old = core->cur_sess;
+
+	if (!old || time_is_after_jiffies64(old->last_irq_jiffies + msecs_to_jiffies(500)))
+		return !old;
+	if (!mutex_trylock(&old->lock))
+		return false;
+	if (core->cur_sess != old || old->status == STATUS_STOPPED) {
+		mutex_unlock(&old->lock);
+		return !core->cur_sess;
+	}
+	dev_info(core->dev, "idle session hands the decoder to a new one\n");
+	if (vdec_codec_needs_recycle(old))
+		kthread_stop(old->recycle_thread);
+	vdec_poweroff(old);
+	vdec_free_canvas(old);
+	dma_free_coherent(core->dev, old->vififo_size, old->vififo_vaddr, old->vififo_paddr);
+	vdec_reset_timestamps(old);
+	vdec_reset_bufs_recycle(old);
+	kfree(old->priv);
+	old->priv = NULL;
+	old->hk1_drain_pending = false;
+	old->hk1_preempted = true;
+	old->status = STATUS_STOPPED;
+	core->cur_sess = NULL;
+	mutex_unlock(&old->lock);
+	return true;
+}
+
+static void vdec_stop_streaming(struct vb2_queue *q)
+{
+''')
+patch("esparser.c", "\tmutex_lock(&sess->lock);\n\tv4l2_m2m_for_each_src_buf_safe(sess->m2m_ctx, buf, n) {\n",
+      "\tmutex_lock(&sess->lock);\n"
+      "\tif (sess->hk1_preempted) {\n"
+      "\t\t/* HK1 Box: the core went to another session (vdec_hk1_preempt) */\n"
+      "\t\tstruct vb2_v4l2_buffer *vbuf;\n\n"
+      "\t\twhile ((vbuf = v4l2_m2m_src_buf_remove(sess->m2m_ctx)))\n"
+      "\t\t\tv4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);\n"
+      "\t\tif (sess->streamon_cap)\n"
+      "\t\t\tvb2_queue_error(v4l2_m2m_get_dst_vq(sess->m2m_ctx));\n"
+      "\t\tsess->hk1_drain_pending = false;\n"
+      "\t\tmutex_unlock(&sess->lock);\n"
+      "\t\treturn;\n"
+      "\t}\n"
+      "\tv4l2_m2m_for_each_src_buf_safe(sess->m2m_ctx, buf, n) {\n")
 PY
 git -C "$KERNEL/common" diff --stat -- $VDEC
+
+# meson DRM: OSD2 as a second (overlay) plane on G12A/SM1, EXPERIMENTAL, only with HK1_OSD2=1.
+# Mainline exposes just OSD1, so SurfaceFlinger GPU-composes every layer each frame
+# (~19 ms at 1080p on the Mali-G31). OSD2 enters the G12A OSD blender on din3, which is already
+# set to bypass to dout1, and reaches the VPP post-blender as the separate "OSD2" source
+# (OSD2_BLEND_SRC_CTRL), with its own RGB->YUV matrix (VPP_WRAP_OSD2_MATRIX). The OSD1 path is
+# untouched. Register usage follows Amlogic's vendor osd_hw.c (two-layer "A_C" mode: din_en must
+# keep bit 2 set, unused din selectors set to 4). OSD2 has no scaler: 1:1 only.
+DRM=drivers/gpu/drm/meson
+git -C "$KERNEL/common" checkout -q -- $DRM/meson_drv.c $DRM/meson_drv.h $DRM/meson_plane.c \
+    $DRM/meson_plane.h $DRM/meson_crtc.c $DRM/meson_viu.c
+if [ "${HK1_OSD2:-0}" = 1 ]; then
+python3 - "$KERNEL/common/$DRM" <<'PY'
+import sys
+d = sys.argv[1]
+
+def patch(name, old, new, count=1):
+    p = f"{d}/{name}"
+    s = open(p).read()
+    assert s.count(old) == count, (name, old)
+    open(p, "w").write(s.replace(old, new))
+
+patch("meson_drv.h", "\tu8 canvas_id_osd1;\n", "\tu8 canvas_id_osd1;\n\tu8 canvas_id_osd2;\n\tbool hk1_osd2;\n")
+patch("meson_drv.h", "\t\tbool osd1_enabled;\n",
+      "\t\tbool osd1_enabled;\n"
+      "\t\tbool osd2_enabled;\n"
+      "\t\tbool osd2_commit;\n"
+      "\t\tuint32_t osd2_ctrl_stat;\n"
+      "\t\tuint32_t osd2_ctrl_stat2;\n"
+      "\t\tuint32_t osd2_blk0_cfg[5];\n"
+      "\t\tuint32_t osd2_addr;\n"
+      "\t\tuint32_t osd2_stride;\n"
+      "\t\tuint32_t osd2_height;\n"
+      "\t\tuint32_t osd2_scope_h;\n"
+      "\t\tuint32_t osd2_scope_v;\n"
+      "\t\tuint32_t osd2_bld_h;\n"
+      "\t\tuint32_t osd2_bld_v;\n")
+patch("meson_plane.h", "int meson_plane_create(struct meson_drm *priv);\n",
+      "int meson_plane_create(struct meson_drm *priv);\n"
+      "int meson_osd2_plane_create(struct meson_drm *priv);\n")
+
+patch("meson_plane.c", "int meson_plane_create(struct meson_drm *priv)\n{\n",
+r'''/* HK1 Box: OSD2 overlay plane (G12A/SM1), no scaling */
+static int meson_osd2_atomic_check(struct drm_plane *plane,
+				   struct drm_atomic_state *state)
+{
+	struct drm_plane_state *new_plane_state =
+		drm_atomic_get_new_plane_state(state, plane);
+	struct drm_crtc_state *crtc_state;
+
+	if (!new_plane_state->crtc)
+		return 0;
+
+	crtc_state = drm_atomic_get_crtc_state(state, new_plane_state->crtc);
+	if (IS_ERR(crtc_state))
+		return PTR_ERR(crtc_state);
+
+	return drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
+						   DRM_PLANE_NO_SCALING,
+						   DRM_PLANE_NO_SCALING,
+						   true, true);
+}
+
+static void meson_osd2_atomic_update(struct drm_plane *plane,
+				     struct drm_atomic_state *state)
+{
+	struct meson_plane *meson_plane = to_meson_plane(plane);
+	struct drm_plane_state *new_state =
+		drm_atomic_get_new_plane_state(state, plane);
+	struct drm_rect dest = drm_plane_state_dest(new_state);
+	struct meson_drm *priv = meson_plane->priv;
+	struct drm_framebuffer *fb = new_state->fb;
+	struct drm_gem_dma_object *gem;
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->drm->event_lock, flags);
+
+	priv->viu.osd2_ctrl_stat = OSD_ENABLE |
+				   (0x100 << OSD_GLOBAL_ALPHA_SHIFT) |
+				   OSD_BLK0_ENABLE;
+	priv->viu.osd2_ctrl_stat2 = readl(priv->io_base +
+					  _REG(VIU_OSD2_CTRL_STAT2)) &
+				    ~OSD_REPLACE_EN;
+	priv->viu.osd2_blk0_cfg[0] = priv->canvas_id_osd2 << OSD_CANVAS_SEL |
+				     OSD_ENDIANNESS_LE | OSD_BLK_MODE_32;
+
+	switch (fb->format->format) {
+	case DRM_FORMAT_XRGB8888:
+		priv->viu.osd2_ctrl_stat2 |= OSD_REPLACE_EN;
+		fallthrough;
+	case DRM_FORMAT_ARGB8888:
+		priv->viu.osd2_blk0_cfg[0] |= OSD_COLOR_MATRIX_32_ARGB;
+		break;
+	case DRM_FORMAT_XBGR8888:
+		priv->viu.osd2_ctrl_stat2 |= OSD_REPLACE_EN;
+		fallthrough;
+	case DRM_FORMAT_ABGR8888:
+		priv->viu.osd2_blk0_cfg[0] |= OSD_COLOR_MATRIX_32_ABGR;
+		break;
+	}
+
+	priv->viu.osd2_blk0_cfg[1] =
+		((fixed16_to_int(new_state->src.x2) - 1) << 16) |
+		fixed16_to_int(new_state->src.x1);
+	priv->viu.osd2_blk0_cfg[2] =
+		((fixed16_to_int(new_state->src.y2) - 1) << 16) |
+		fixed16_to_int(new_state->src.y1);
+	priv->viu.osd2_blk0_cfg[3] = ((dest.x2 - 1) << 16) | dest.x1;
+	priv->viu.osd2_blk0_cfg[4] = ((dest.y2 - 1) << 16) | dest.y1;
+
+	/* OSD blender din3 scope: end << 16 | start */
+	priv->viu.osd2_scope_h = ((dest.x2 - 1) << 16) | dest.x1;
+	priv->viu.osd2_scope_v = ((dest.y2 - 1) << 16) | dest.y1;
+	/* VPP post-blend OSD2 scope: start << 16 | end */
+	priv->viu.osd2_bld_h = (dest.x1 << 16) | (dest.x2 - 1);
+	priv->viu.osd2_bld_v = (dest.y1 << 16) | (dest.y2 - 1);
+
+	gem = drm_fb_dma_get_gem_obj(fb, 0);
+	priv->viu.osd2_addr = gem->dma_addr + fb->offsets[0];
+	priv->viu.osd2_stride = fb->pitches[0];
+	priv->viu.osd2_height = fb->height;
+
+	priv->viu.osd2_enabled = true;
+
+	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
+}
+
+static void meson_osd2_atomic_disable(struct drm_plane *plane,
+				      struct drm_atomic_state *state)
+{
+	struct meson_plane *meson_plane = to_meson_plane(plane);
+	struct meson_drm *priv = meson_plane->priv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->drm->event_lock, flags);
+	priv->viu.osd2_enabled = false;
+	priv->viu.osd2_commit = true;
+	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
+}
+
+static const struct drm_plane_helper_funcs meson_osd2_helper_funcs = {
+	.atomic_check	= meson_osd2_atomic_check,
+	.atomic_disable	= meson_osd2_atomic_disable,
+	.atomic_update	= meson_osd2_atomic_update,
+};
+
+static const uint32_t osd2_formats[] = {
+	DRM_FORMAT_ARGB8888,
+	DRM_FORMAT_ABGR8888,
+	DRM_FORMAT_XRGB8888,
+	DRM_FORMAT_XBGR8888,
+};
+
+int meson_osd2_plane_create(struct meson_drm *priv)
+{
+	struct meson_plane *meson_plane;
+	struct drm_plane *plane;
+	int ret;
+
+	meson_plane = devm_kzalloc(priv->drm->dev, sizeof(*meson_plane),
+				   GFP_KERNEL);
+	if (!meson_plane)
+		return -ENOMEM;
+
+	meson_plane->priv = priv;
+	plane = &meson_plane->base;
+
+	ret = drm_universal_plane_init(priv->drm, plane, 0xFF,
+				       &meson_plane_funcs,
+				       osd2_formats, ARRAY_SIZE(osd2_formats),
+				       format_modifiers_default,
+				       DRM_PLANE_TYPE_OVERLAY,
+				       "meson_osd2_plane");
+	if (ret)
+		return ret;
+
+	drm_plane_helper_add(plane, &meson_osd2_helper_funcs);
+	/* above OSD1 (zpos 1); the video plane is zpos 0 */
+	drm_plane_create_zpos_immutable_property(plane, 2);
+
+	return 0;
+}
+
+int meson_plane_create(struct meson_drm *priv)
+{
+''')
+
+# canvas + plane registration (G12A only; without a canvas the driver behaves as before)
+patch("meson_drv.c", "\tret = meson_overlay_create(priv);\n",
+      "\tif (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A) &&\n"
+      "\t    !meson_canvas_alloc(priv->canvas, &priv->canvas_id_osd2)) {\n"
+      "\t\tif (!meson_osd2_plane_create(priv))\n"
+      "\t\t\tpriv->hk1_osd2 = true;\n"
+      "\t\telse\n"
+      "\t\t\tmeson_canvas_free(priv->canvas, priv->canvas_id_osd2);\n"
+      "\t}\n\n"
+      "\tret = meson_overlay_create(priv);\n")
+
+# framebuffers up to 4096 lines: the wallpaper buffer is 2400 lines (a crop of it is shown), so
+# with 2160 its addfb failed and it could never be put on OSD1 (canvas height has 13 bits)
+patch("meson_drv.c", "\tdrm->mode_config.max_width = 3840;\n\tdrm->mode_config.max_height = 2160;\n",
+      "\tdrm->mode_config.max_width = 3840;\n\tdrm->mode_config.max_height = 4096;\n")
+
+# OSD1 may also downscale a little (the wallpaper is a 1964x1104 crop shown at 1920x1080):
+# the scaler phase step is ratio << 24 in 25 bits, so stay below 2x (1.5x).
+# It may also be a window anywhere on screen (can_position): drm_hwcomposer then puts the window
+# being scrolled on OSD1 under the composed client target on OSD2 (the "underlay" plan).
+# A scaled OSD1 must still cover the whole screen (only the wallpaper needs scaling).
+patch("meson_plane.c", "\treturn drm_atomic_helper_check_plane_state(new_plane_state,\n"
+      "\t\t\t\t\t\t   crtc_state,\n"
+      "\t\t\t\t\t\t   FRAC_16_16(1, 5),\n\t\t\t\t\t\t   DRM_PLANE_NO_SCALING,\n"
+      "\t\t\t\t\t\t   false, true);\n",
+      r'''	{
+		struct drm_rect *s = &new_plane_state->src, *d = &new_plane_state->dst;
+		int ret = drm_atomic_helper_check_plane_state(new_plane_state,
+							      crtc_state,
+							      FRAC_16_16(1, 5),
+							      FRAC_16_16(3, 2),
+							      true, true);
+
+		if (ret || !new_plane_state->visible)
+			return ret;
+		if ((drm_rect_width(d) != crtc_state->mode.hdisplay ||
+		     drm_rect_height(d) != crtc_state->mode.vdisplay) &&
+		    ((drm_rect_width(s) >> 16) != drm_rect_width(d) ||
+		     (drm_rect_height(s) >> 16) != drm_rect_height(d)))
+			return -EINVAL;
+		return 0;
+	}
+''')
+# A windowed OSD1 on G12A is programmed like the Amlogic vendor driver does it: the OSD1 output
+# window, the blender DIN0 scope and the blender canvas are all window-sized at 0,0, and
+# VPP_OSD1_BLD_H/V_SCOPE places the result on screen. (Tested 2026-12-05 against the other
+# layouts: absolute coordinates with a screen-sized canvas showed the window squeezed 3x,
+# repeated three times and cut to its top half.) For a full-screen OSD1 nothing changes.
+patch("meson_plane.c", "\tif (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {\n"
+      "\t\tpriv->viu.osd_blend_din0_scope_h = ((dest.x2 - 1) << 16) | dest.x1;\n"
+      "\t\tpriv->viu.osd_blend_din0_scope_v = ((dest.y2 - 1) << 16) | dest.y1;\n"
+      "\t\tpriv->viu.osb_blend0_size = dst_h << 16 | dst_w;\n"
+      "\t\tpriv->viu.osb_blend1_size = dst_h << 16 | dst_w;\n\t}\n",
+      r'''	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
+		/* HK1 Box: OSD1 may be a window, placed by the VPP postblend scope */
+		int w = dest.x2 - dest.x1;
+		int h = dest.y2 - dest.y1;
+
+		priv->viu.osd1_blk0_cfg[3] = (w - 1) << 16;
+		priv->viu.osd1_blk0_cfg[4] = (h - 1) << 16;
+		priv->viu.osd_blend_din0_scope_h = (w - 1) << 16;
+		priv->viu.osd_blend_din0_scope_v = (h - 1) << 16;
+		priv->viu.osb_blend0_size = h << 16 | w;
+		priv->viu.osb_blend1_size = h << 16 | w;
+		priv->viu.osd1_bld_h = dest.x1 << 16 | (dest.x2 - 1);
+		priv->viu.osd1_bld_v = dest.y1 << 16 | (dest.y2 - 1);
+	}
+''')
+patch("meson_drv.h", "\t\tuint32_t osd2_bld_v;\n",
+      "\t\tuint32_t osd2_bld_v;\n\t\tuint32_t osd1_bld_h;\n\t\tuint32_t osd1_bld_v;\n")
+patch("meson_crtc.c", "\twritel_bits_relaxed(3 << 8, 3 << 8,\n",
+      "\tif (priv->viu.osd1_bld_h || priv->viu.osd1_bld_v) {\n"
+      "\t\twritel_relaxed(priv->viu.osd1_bld_h,\n"
+      "\t\t\t       priv->io_base + _REG(VPP_OSD1_BLD_H_SCOPE));\n"
+      "\t\twritel_relaxed(priv->viu.osd1_bld_v,\n"
+      "\t\t\t       priv->io_base + _REG(VPP_OSD1_BLD_V_SCOPE));\n"
+      "\t}\n"
+      "\twritel_bits_relaxed(3 << 8, 3 << 8,\n")
+
+# commit OSD2 at vsync, like OSD1
+patch("meson_crtc.c", "\tpriv->viu.osd1_commit = true;\n\tpriv->viu.vd1_commit = true;\n",
+      "\tpriv->viu.osd1_commit = true;\n\tpriv->viu.vd1_commit = true;\n"
+      "\tpriv->viu.osd2_commit = true;\n")
+patch("meson_crtc.c", "\t/* Update the VD1 registers */\n",
+r'''	/* HK1 Box: OSD2 overlay plane (G12A) */
+	if (priv->hk1_osd2 && priv->viu.osd2_commit) {
+		const u32 blend_mask = VIU_OSD_BLEND_DIN_EN(0xf) | 0xfff0;
+
+		if (priv->viu.osd2_enabled) {
+			writel_relaxed(priv->viu.osd2_ctrl_stat2,
+				       priv->io_base + _REG(VIU_OSD2_CTRL_STAT2));
+			writel_relaxed(priv->viu.osd2_blk0_cfg[0],
+				       priv->io_base + _REG(VIU_OSD2_BLK0_CFG_W0));
+			writel_relaxed(priv->viu.osd2_blk0_cfg[1],
+				       priv->io_base + _REG(VIU_OSD2_BLK0_CFG_W1));
+			writel_relaxed(priv->viu.osd2_blk0_cfg[2],
+				       priv->io_base + _REG(VIU_OSD2_BLK0_CFG_W2));
+			writel_relaxed(priv->viu.osd2_blk0_cfg[3],
+				       priv->io_base + _REG(VIU_OSD2_BLK0_CFG_W3));
+			writel_relaxed(priv->viu.osd2_blk0_cfg[4],
+				       priv->io_base + _REG(VIU_OSD2_BLK0_CFG_W4));
+			meson_canvas_config(priv->canvas, priv->canvas_id_osd2,
+					    priv->viu.osd2_addr,
+					    priv->viu.osd2_stride,
+					    priv->viu.osd2_height,
+					    MESON_CANVAS_WRAP_NONE,
+					    MESON_CANVAS_BLKMODE_LINEAR, 0);
+			writel_relaxed(priv->viu.osd2_scope_h,
+				       priv->io_base + _REG(VIU_OSD_BLEND_DIN3_SCOPE_H));
+			writel_relaxed(priv->viu.osd2_scope_v,
+				       priv->io_base + _REG(VIU_OSD_BLEND_DIN3_SCOPE_V));
+			writel_relaxed(priv->viu.osd2_bld_h,
+				       priv->io_base + _REG(VPP_OSD2_BLD_H_SCOPE));
+			writel_relaxed(priv->viu.osd2_bld_v,
+				       priv->io_base + _REG(VPP_OSD2_BLD_V_SCOPE));
+			/* din3 <- OSD2, din1/din2 <- dummy (4), din_en = 0b1101 */
+			writel_bits_relaxed(blend_mask,
+					    VIU_OSD_BLEND_DIN_EN(0xd) |
+					    VIU_OSD_BLEND_REORDER(1, 4) |
+					    VIU_OSD_BLEND_REORDER(2, 4) |
+					    VIU_OSD_BLEND_REORDER(3, 2),
+					    priv->io_base + _REG(VIU_OSD_BLEND_CTRL));
+			writel_bits_relaxed(0xf << 8, VIU_OSD1_POSTBLD_SRC_OSD2,
+					    priv->io_base + _REG(OSD2_BLEND_SRC_CTRL));
+			writel_relaxed(priv->viu.osd2_ctrl_stat,
+				       priv->io_base + _REG(VIU_OSD2_CTRL_STAT));
+		} else {
+			writel_bits_relaxed(OSD_ENABLE, 0,
+					    priv->io_base + _REG(VIU_OSD2_CTRL_STAT));
+			writel_bits_relaxed(0xf << 8, 0,
+					    priv->io_base + _REG(OSD2_BLEND_SRC_CTRL));
+			writel_bits_relaxed(blend_mask, VIU_OSD_BLEND_DIN_EN(1),
+					    priv->io_base + _REG(VIU_OSD_BLEND_CTRL));
+		}
+		priv->viu.osd2_commit = false;
+	}
+
+	/* Update the VD1 registers */
+''')
+patch("meson_crtc.c", "\tpriv->viu.osd1_enabled = false;\n\tpriv->viu.osd1_commit = false;\n\n\tpriv->viu.vd1_enabled = false;\n",
+      "\tpriv->viu.osd1_enabled = false;\n\tpriv->viu.osd1_commit = false;\n\tpriv->viu.osd2_enabled = false;\n\n\tpriv->viu.vd1_enabled = false;\n",
+      count=2)
+
+# OSD2 RGB->YUV matrix, same coefficients as OSD1
+patch("meson_viu.c", "static void meson_viu_set_osd_matrix(struct meson_drm *priv,\n",
+r'''static void meson_viu_set_g12a_osd2_matrix(struct meson_drm *priv, int *m)
+{
+	writel(((m[0] & 0xfff) << 16) | (m[1] & 0xfff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_PRE_OFFSET0_1));
+	writel(m[2] & 0xfff,
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_PRE_OFFSET2));
+	writel(((m[3] & 0x1fff) << 16) | (m[4] & 0x1fff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_COEF00_01));
+	writel(((m[5] & 0x1fff) << 16) | (m[6] & 0x1fff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_COEF02_10));
+	writel(((m[7] & 0x1fff) << 16) | (m[8] & 0x1fff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_COEF11_12));
+	writel(((m[9] & 0x1fff) << 16) | (m[10] & 0x1fff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_COEF20_21));
+	writel((m[11] & 0x1fff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_COEF22));
+	writel(((m[18] & 0xfff) << 16) | (m[19] & 0xfff),
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_OFFSET0_1));
+	writel(m[20] & 0xfff,
+	       priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_OFFSET2));
+	writel_bits_relaxed(BIT(0), BIT(0),
+			    priv->io_base + _REG(VPP_WRAP_OSD2_MATRIX_EN_CTRL));
+}
+
+static void meson_viu_set_osd_matrix(struct meson_drm *priv,
+''')
+patch("meson_viu.c",
+      "\t\tmeson_viu_set_g12a_osd1_matrix(priv, RGB709_to_YUV709l_coeff,\n\t\t\t\t\t       true);\n",
+      "\t\tmeson_viu_set_g12a_osd1_matrix(priv, RGB709_to_YUV709l_coeff,\n\t\t\t\t\t       true);\n"
+      "\t\tmeson_viu_set_g12a_osd2_matrix(priv, RGB709_to_YUV709l_coeff);\n")
+PY
+fi
+git -C "$KERNEL/common" diff --stat -- $DRM
 
 grep -n hk1box "$DTS/Makefile" "$KERNEL/yukawa-device/BUILD.bazel"
 grep -n "CPUFREQ_DT\|MESON_VDEC\|STAGING_MEDIA" "$FRAG"

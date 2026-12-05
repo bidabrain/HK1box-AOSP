@@ -14,6 +14,8 @@
 #   bash scripts/make_hk1_emmc.sh check        read-only checks on the box, print the plan
 #   bash scripts/make_hk1_emmc.sh write  --go  write GPT + images to the eMMC   (ERASES SlimBOX)
 #   bash scripts/make_hk1_emmc.sh verify       read back and compare md5s
+#   bash scripts/make_hk1_emmc.sh update super [boot_a ...] --go
+#                                              rewrite just these partitions (keeps GPT and /data)
 # Without --go, "write" only prints what it would do.
 #
 # Then switch the stock bootcmd once (the stock u-boot writes its own env with saveenv):
@@ -143,11 +145,32 @@ EOF
   echo "eMMC contents verified"
 }
 
-GO=""; [ "${2:-}" = --go ] && GO=1
-case "${1:-}" in
+update() {  # rewrite single partitions of an installed box (no GPT, /data kept)
+  check
+  local p f start count bytes want got
+  for p in $PARTS; do
+    case "$p" in
+      super) f=super.raw ;; boot_a|boot_b) f=boot.img ;; dtbo_a|dtbo_b) f=dtbo-unsigned.img ;;
+      hk1uboot) f=u-boot.bin ;; *) die "update: unsupported partition $p" ;;
+    esac
+    dd_to "$OUT/$f" "$p"
+    [ -n "$GO" ] || continue
+    read -r start count < <(part "$p")
+    bytes=$(stat -c %s "$OUT/$f"); want=$(md5sum "$OUT/$f" | cut -d' ' -f1)
+    got=$($ADB shell "dd if=$EMMC bs=512 skip=$start count=$(( (bytes + 511) / 512 )) 2>/dev/null | head -c $bytes | md5sum" </dev/null | cut -d' ' -f1)
+    [ "$want" = "$got" ] || die "md5 mismatch on $p"
+    echo "  $p verified"
+  done
+}
+
+GO=""; PARTS=""
+cmd="${1:-}"; shift || true
+for a in "$@"; do case "$a" in --go) GO=1 ;; *) PARTS="$PARTS $a" ;; esac; done
+case "$cmd" in
   prepare) prepare ;;
   check) check ;;
   write) write ;;
   verify) verify ;;
+  update) [ -n "$PARTS" ] || die "update: name the partitions (e.g. super)"; update ;;
   *) sed -n '2,20p' "$0"; exit 1 ;;
 esac

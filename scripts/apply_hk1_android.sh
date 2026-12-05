@@ -53,7 +53,7 @@ for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg"
   [ -s "$src" ] || { echo "missing $src (F-Droid)" >&2; exit 1; }
   cp "$src" "hk1box/preinstall/${a##*:}"
 done
-chmod 0755 hk1box/hk1_setup.sh
+chmod 0755 hk1box/hk1_setup.sh hk1box/hk1_wifi_ps.sh
 if [ -s "$WIFI_CONF" ]; then
   # shellcheck disable=SC1090
   . "$WIFI_CONF"
@@ -117,6 +117,10 @@ patch("BoardConfig.mk",
 # (it then reads the alternate GPT).
 if storage == "emmc":
     open("BoardConfig.mk", "a").write("\nifeq ($(TARGET_HK1BOX), true)\nBOARD_KERNEL_CMDLINE += gpt\nendif\n")
+# Ship the apps' dexpreopt output in /system itself. yukawa puts it in system_other (meant for
+# the inactive slot and copied to /data on first boot), which we never flash, so SystemUI,
+# Launcher3, PermissionController, ... ran from the APK (JIT only): the UI felt slow.
+open("BoardConfig.mk", "a").write("\nifeq ($(TARGET_HK1BOX), true)\nBOARD_USES_SYSTEM_OTHER_ODEX :=\nendif\n")
 patch("BoardConfig.mk",
       "TARGET_RECOVERY_FSTAB := device/amlogic/yukawa/fstab.yukawa\nendif\n",
       "TARGET_RECOVERY_FSTAB := device/amlogic/yukawa/fstab.yukawa\nendif\n"
@@ -142,12 +146,14 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/init.hk1box.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.hk1box.rc \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_wifi.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_setup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_setup.sh \\\n"
+      "    $(LOCAL_PATH)/hk1box/hk1_wifi_ps.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi_ps.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/user.js:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/user.js \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.xml \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix.onboarding.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix.onboarding.xml \\\n"
+      "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.preferences_pb:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.preferences_pb \\\n"
       "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
       "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app\n"
       "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock hk1_upload HK1Upload\n"
@@ -188,6 +194,19 @@ open("device.mk", "a").write(
 # the knob AOSP uses for slow hardware (cuttlefish sets it via androidboot).
 open("device.mk", "a").write(
     "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += ro.hw_timeout_multiplier=3\nendif\n")
+# UI speed (measured 2026-12-05 with SurfaceFlinger timestats): the mainline meson DRM driver
+# gives Android one RGB plane, so SurfaceFlinger composes every frame on the Mali-G31 (~19 ms
+# at 1080p). Layer caching flattens the static layers (wallpaper, desktop, bars) so a moving
+# window composes cheaper. (Composing at 1280x720 via ro.surface_flinger.max_graphics_* was
+# tried: the user found it no faster and visibly softer, so the UI stays at 1080p.)
+# With the OSD2 plane (HK1_OSD2=1) layer caching stays off: its merged override buffers made
+# nearly every drm_hwcomposer plane plan fail (1610 failed test commits in one benchmark),
+# so all frames went back to the GPU; without it the wallpaper sits on OSD1 and the rest
+# is composed into OSD2 (Settings scroll: RenderEngine 18.2 -> 12.6 ms, janky 89% -> 50%).
+import os
+if os.environ.get("HK1_OSD2", "0") != "1":
+    open("device.mk", "a").write(
+        "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += debug.sf.enable_layer_caching=1\nendif\n")
 # Hardware video decoding (H.264 / VP9): the kernel's meson-vdec module (autoloaded via
 # modalias) behind external/v4l2_codec2's Codec2 HAL.
 open("device.mk", "a").write(
@@ -563,6 +582,208 @@ if "#include <algorithm>" not in s:
 open(p, "w").write(s)
 PY
 git -C system/core diff --stat
+
+# Mouse right button = Back, like the box's stock firmware (TV-box habit; no back key on the
+# box). The right button becomes the mouse "back" button, which InputReader already turns into
+# KEYCODE_BACK; apps no longer see secondary clicks (web context menus: long-press instead).
+# Only for the normal mouse pointer, not for captured (relative) mice in games.
+CIM=frameworks/native/services/inputflinger/reader/mapper/CursorInputMapper.cpp
+git -C frameworks/native checkout -q -- "${CIM#frameworks/native/}"
+python3 - "$CIM" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "    int32_t currentButtonState = mCursorButtonAccumulator.getButtonState();\n"
+new = ("    int32_t currentButtonState = mCursorButtonAccumulator.getButtonState();\n"
+       "    // HK1 Box: right button = Back (see apply_hk1_android.sh)\n"
+       "    if (mSource == AINPUT_SOURCE_MOUSE &&\n"
+       "        (currentButtonState & AMOTION_EVENT_BUTTON_SECONDARY)) {\n"
+       "        currentButtonState = (currentButtonState & ~AMOTION_EVENT_BUTTON_SECONDARY) |\n"
+       "                AMOTION_EVENT_BUTTON_BACK;\n"
+       "    }\n")
+assert s.count(old) == 1, old
+open(p, "w").write(s.replace(old, new))
+PY
+git -C frameworks/native diff --stat
+
+# drm_hwcomposer for the OSD2 plane (kernel built with HK1_OSD2=1), only with HK1_OSD2=1:
+#  - BufferInfoMaliMeson took only HW_FB buffers (the client target); every layer buffer the
+#    gralloc put in the CMA heap (HW_COMPOSER usage) is contiguous, so OSD1/OSD2 can scan it.
+#  - the VD1 video plane takes no RGB, but counted as a free plane: the backend then planned
+#    one layer too many on hardware and every test commit failed. Leave it out.
+#  - "underlay" plan (backend/Backend.cpp): the window whose buffer keeps changing goes on OSD1
+#    under the GPU-composed client target on OSD2, so scrolling needs no GPU composition.
+HWB=external/drm_hwcomposer/bufferinfo/legacy/BufferInfoMaliMeson.cpp
+HWP=external/drm_hwcomposer/drm/DrmDisplayPipeline.cpp
+git -C external/drm_hwcomposer checkout -q -- "${HWB#external/drm_hwcomposer/}" "${HWP#external/drm_hwcomposer/}" \
+  backend/Backend.cpp hwc2_device/HwcDisplay.h hwc2_device/HwcDisplay.cpp \
+  hwc2_device/HwcLayer.h hwc2_device/HwcLayer.cpp
+if [ "${HK1_OSD2:-0}" = 1 ]; then
+python3 - external/drm_hwcomposer <<'PY'
+import sys
+d = sys.argv[1]
+
+def patch(f, old, new):
+    p = f"{d}/{f}"
+    s = open(p).read()
+    assert s.count(old) == 1, (f, old)
+    open(p, "w").write(s.replace(old, new))
+
+patch("hwc2_device/HwcDisplay.h", "  bool ProcessClientFlatteningState(bool skip);\n",
+      "  bool ProcessClientFlatteningState(bool skip);\n\n"
+      "  /* HK1 Box: underlay plan state (backend/Backend.cpp) */\n"
+      "  uint32_t hk1_frame_ = 0;\n"
+      "  uint32_t hk1_fail_until_ = 0;\n"
+      "  bool hk1_client_on_top_ = false;\n"
+      "  HwcLayer *hk1_pick_ = nullptr;\n")
+# the client target goes above the underlay layer, not at the lowest client z
+patch("hwc2_device/HwcDisplay.cpp",
+      "  if (use_client_layer)\n    z_map.emplace(std::make_pair(client_z_order, &client_layer_));\n",
+      "  if (use_client_layer && hk1_client_on_top_)\n    client_z_order = UINT32_MAX;\n"
+      "  if (use_client_layer)\n    z_map.emplace(std::make_pair(client_z_order, &client_layer_));\n")
+patch("hwc2_device/HwcLayer.h", "  auto &GetLayerData() {\n    return layer_data_;\n  }\n",
+      "  auto &GetLayerData() {\n    return layer_data_;\n  }\n\n"
+      "  /* HK1 Box: underlay plan */\n"
+      "  BufferBlendMode Hk1BlendMode() const {\n    return blend_mode_;\n  }\n"
+      "  uint32_t hk1_last_update_ = 0; /* display hk1_frame_ of the last new buffer */\n")
+patch("hwc2_device/HwcLayer.cpp", "  buffer_handle_ = buffer;\n  buffer_handle_updated_ = true;\n",
+      "  if (buffer != buffer_handle_)\n    hk1_last_update_ = parent_->hk1_frame_;\n"
+      "  buffer_handle_ = buffer;\n  buffer_handle_updated_ = true;\n")
+patch("hwc2_device/HwcLayer.cpp", '#include "HwcDisplay.h"\n',
+      '#include "HwcDisplay.h"\n\n#include <drm/drm_fourcc.h>\n')
+# an opaque layer's alpha byte is not meant to be seen: scan it out as XRGB
+patch("hwc2_device/HwcLayer.cpp",
+      "  layer_data_\n      .fb = parent_->GetPipe().device->GetDrmFbImporter().GetOrCreateFbId(\n",
+      "  if (blend_mode_ == BufferBlendMode::kNone) {\n"
+      "    if (layer_data_.bi->format == DRM_FORMAT_ARGB8888)\n"
+      "      layer_data_.bi->format = DRM_FORMAT_XRGB8888;\n"
+      "    else if (layer_data_.bi->format == DRM_FORMAT_ABGR8888)\n"
+      "      layer_data_.bi->format = DRM_FORMAT_XBGR8888;\n"
+      "  }\n\n"
+      "  layer_data_\n      .fb = parent_->GetPipe().device->GetDrmFbImporter().GetOrCreateFbId(\n")
+patch("backend/Backend.cpp", "namespace android {\n", r'''namespace android {
+
+/* HK1 Box: "underlay" plan for the meson OSD1 + OSD2 planes. The opaque layer whose buffer
+ * keeps changing (the window being scrolled or animated) goes on OSD1 at the bottom; all
+ * other layers are composed by the GPU into the client target, which sits on OSD2 above
+ * it. SurfaceFlinger leaves the area under an opaque device layer transparent (occlusion),
+ * so the window shows through, and whatever is above it (toolbars, captions, the pointer)
+ * is still drawn over it. While only that window changes, the client target stays the
+ * same and SurfaceFlinger reuses it: no GPU composition at all. */
+static int Hk1Area(HwcLayer *l) {
+  const hwc_rect_t &df = l->GetLayerData().pi.display_frame;
+  return (df.right - df.left) * (df.bottom - df.top);
+}
+
+static bool Hk1Underlay(HwcDisplay *display, std::vector<HwcLayer *> &layers) {
+  const uint32_t now = ++display->hk1_frame_;
+  if (layers.size() < 2 || now < display->hk1_fail_until_ ||
+      display->color_transform_hint() != HAL_COLOR_TRANSFORM_IDENTITY)
+    return false;
+
+  HwcLayer *prev = nullptr;
+  HwcLayer *pick = nullptr;
+  for (auto *l : layers) {
+    const auto &pi = l->GetLayerData().pi;
+    if (l->GetSfType() != HWC2::Composition::Device || !l->IsLayerUsableAsDevice() ||
+        l->Hk1BlendMode() != BufferBlendMode::kNone || pi.alpha != UINT16_MAX ||
+        pi.transform != LayerTransform::kIdentity || Hk1Area(l) < 256 * 256 ||
+        now - l->hk1_last_update_ > 90 /* idle for 1.5 s */)
+      continue;
+    if (l == display->hk1_pick_)
+      prev = l;
+    if (!pick || l->hk1_last_update_ > pick->hk1_last_update_ ||
+        (l->hk1_last_update_ == pick->hk1_last_update_ && Hk1Area(l) > Hk1Area(pick)))
+      pick = l;
+  }
+  /* each switch costs a full GPU composition: keep the layer while it is still active */
+  if (prev && now - prev->hk1_last_update_ <= 6)
+    pick = prev;
+  if (!pick) {
+    display->hk1_pick_ = nullptr;
+    return false;
+  }
+
+  for (auto *l : layers)
+    l->SetValidatedType(l == pick ? HWC2::Composition::Device
+                                  : HWC2::Composition::Client);
+  display->hk1_client_on_top_ = true;
+  AtomicCommitArgs a_args = {.test_only = true};
+  if (display->CreateComposition(a_args) != HWC2::Error::None) {
+    ++display->total_stats().failed_kms_validate_;
+    display->hk1_client_on_top_ = false;
+    display->hk1_pick_ = nullptr;
+    display->hk1_fail_until_ = now + 120;
+    return false;
+  }
+  display->hk1_pick_ = pick;
+  return true;
+}
+''')
+patch("backend/Backend.cpp", "  *num_types = 0;\n  *num_requests = 0;\n",
+      "  *num_types = 0;\n  *num_requests = 0;\n  display->hk1_client_on_top_ = false;\n")
+patch("backend/Backend.cpp", "    MarkValidated(layers, client_start, client_size);\n  } else {\n",
+      "    MarkValidated(layers, client_start, client_size);\n"
+      "  } else if (Hk1Underlay(display, layers)) {\n"
+      "    client_start = 0;\n"
+      "    client_size = layers.size() - 1;\n"
+      "    *num_requests = 1;\n"
+      "  } else {\n")
+# SurfaceFlinger still draws the lower layers' whole buffers into the client target; the
+# CLEAR_CLIENT_TARGET request on the underlay layer makes it punch the (transparent) hole.
+import re
+p = f"{d}/hwc2_device/HwcDisplay.cpp"
+s = open(p).read()
+s, n = re.subn(r"HWC2::Error HwcDisplay::GetDisplayRequests\(.*?\n}\n", r'''HWC2::Error HwcDisplay::GetDisplayRequests(int32_t *display_requests,
+                                           uint32_t *num_elements,
+                                           hwc2_layer_t *layers,
+                                           int32_t *layer_requests) {
+  /* HK1 Box: punch the client target over the underlay layer (backend/Backend.cpp) */
+  if (display_requests != nullptr)
+    *display_requests = 0;
+  uint32_t n = 0;
+  if (hk1_client_on_top_ && hk1_pick_ != nullptr) {
+    for (auto &[handle, layer] : layers_) {
+      if (&layer != hk1_pick_)
+        continue;
+      if (layers != nullptr && layer_requests != nullptr && *num_elements > 0) {
+        layers[0] = handle;
+        layer_requests[0] = HWC2_LAYER_REQUEST_CLEAR_CLIENT_TARGET;
+      }
+      n = 1;
+    }
+  }
+  *num_elements = n;
+  return HWC2::Error::None;
+}
+''', s, count=1, flags=re.S)
+assert n == 1
+open(p, "w").write(s)
+PY
+python3 - "$HWB" "$HWP" <<'PY'
+import sys
+b, p = sys.argv[1:3]
+s = open(b).read()
+old = "  if (!(hnd->usage & GRALLOC_USAGE_HW_FB))\n    return {};\n"
+new = ("  /* HK1 Box: CMA (contiguous) buffers can be scanned out too */\n"
+       "  if (!(hnd->usage & GRALLOC_USAGE_HW_FB) &&\n"
+       "      !(hnd->flags & private_handle_t::PRIV_FLAGS_USES_ION_DMA_HEAP))\n"
+       "    return {};\n")
+assert s.count(old) == 1, old
+open(b, "w").write(s.replace(old, new))
+s = open(p).read()
+old = "        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY) {\n"
+new = ("        if (plane->GetType() == DRM_PLANE_TYPE_OVERLAY &&\n"
+       "            plane->IsFormatSupported(DRM_FORMAT_ARGB8888)) { /* HK1: not VD1 */\n")
+assert s.count(old) == 1, old
+s = s.replace(old, new)
+old = '#include "DrmPlane.h"\n'
+assert s.count(old) == 1
+s = s.replace(old, old + "\n#include <drm/drm_fourcc.h>\n")
+open(p, "w").write(s)
+PY
+fi
+git -C external/drm_hwcomposer diff --stat
 git -C external/v4l2_codec2 diff --stat
 git -C frameworks/base diff --stat
 git -C packages/apps/Launcher3 diff --stat

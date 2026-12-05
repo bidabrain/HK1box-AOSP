@@ -89,6 +89,16 @@
 			reg = <0x0 0xed800000 0x0 0x07800000>;
 			no-map;
 		};
+
+		/*
+		 * CMA 256 -> 384 MiB: every window buffer (gralloc HW_COMPOSER), the framebuffers
+		 * and the video decoder share it. Set here, not with cma= on the command line: that
+		 * renames the heap to "reserved" and gralloc/Codec2, which open
+		 * /dev/dma_heap/linux,cma, silently fell back to non-contiguous memory (black screen).
+		 */
+		linux,cma {
+			size = <0x0 0x18000000>;
+		};
 	};
 
 	vddgpu: regulator-vddgpu {
