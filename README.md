@@ -66,6 +66,7 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
    - Fcitx5
    - FLauncher
 2. **adb 公钥**：默认读取本机的 `~/.android/adbkey.pub`，让盒子从第一次开机就信任这台电脑。也可以用 `ADB_PUBKEY` 指定。
+   - 给别人用的镜像（比如发布的线刷包）要加 `HK1_PUBLIC=1` 编译：不带公钥，也不带 Wi-Fi 配置。
 3. **开机自动连 Wi-Fi（可选）**：写在 `out/hk1-wifi.conf` 里，格式见脚本注释。
 
 ## 安装

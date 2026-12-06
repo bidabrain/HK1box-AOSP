@@ -34,9 +34,14 @@ UBOOT="$REPO/out/uboot-hk1-$HK1_STORAGE/u-boot.bin"
 [ -s "$UBOOT" ] || HK1_STORAGE="$HK1_STORAGE" bash "$REPO/scripts/build_uboot_hk1.sh"
 cp "$UBOOT" bootloader/u-boot_khk1box_ab.bin
 # Headless box: trust this PC's adb key and listen for adb on TCP 5555 from first boot.
-ADBKEY="${ADB_PUBKEY:-/mnt/c/Users/$(cmd.exe /c echo %USERNAME% 2>/dev/null | tr -d '\r')/.android/adbkey.pub}"
-[ -s "$ADBKEY" ] || { echo "adb public key not found: $ADBKEY (set ADB_PUBKEY)" >&2; exit 1; }
-cp "$ADBKEY" hk1box/adb_keys
+# HK1_PUBLIC=1 (images for others, e.g. the USB burn package): no adb key and no Wi-Fi
+# credentials in the image; adb still listens, and the box asks on screen to authorize a PC.
+rm -f hk1box/adb_keys
+if [ "${HK1_PUBLIC:-0}" != 1 ]; then
+  ADBKEY="${ADB_PUBKEY:-/mnt/c/Users/$(cmd.exe /c echo %USERNAME% 2>/dev/null | tr -d '\r')/.android/adbkey.pub}"
+  [ -s "$ADBKEY" ] || { echo "adb public key not found: $ADBKEY (set ADB_PUBKEY)" >&2; exit 1; }
+  cp "$ADBKEY" hk1box/adb_keys
+fi
 # Optional Wi-Fi auto-join on boot, from out/hk1-wifi.conf (not committed):
 #   SSID=...  SECURITY=open|wpa2|wpa3  PASSWORD=...
 WIFI_CONF="$REPO/out/hk1-wifi.conf"
@@ -56,7 +61,7 @@ for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg"
   cp "$src" "hk1box/preinstall/${a##*:}"
 done
 chmod 0755 hk1box/hk1_setup.sh hk1box/hk1_wifi_ps.sh
-if [ -s "$WIFI_CONF" ]; then
+if [ -s "$WIFI_CONF" ] && [ "${HK1_PUBLIC:-0}" != 1 ]; then
   # shellcheck disable=SC1090
   . "$WIFI_CONF"
   {
@@ -141,8 +146,8 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/brcm/brcmfmac4339-sdio.bin:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac4339-sdio.bin \\\n"
       "    $(LOCAL_PATH)/hk1box/brcm/brcmfmac4339-sdio.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac4339-sdio.txt \\\n"
       "    $(LOCAL_PATH)/hk1box/brcm/BCM4335C0.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4335C0.hcd\n"
-      "# No screen: pre-authorize the build PC and start adbd on TCP 5555\n"
-      "PRODUCT_ADB_KEYS := $(LOCAL_PATH)/hk1box/adb_keys\n"
+      "# No screen: pre-authorize the build PC (not in HK1_PUBLIC builds) and start adbd on TCP 5555\n"
+      "ifneq ($(wildcard $(LOCAL_PATH)/hk1box/adb_keys),)\nPRODUCT_ADB_KEYS := $(LOCAL_PATH)/hk1box/adb_keys\nendif\n"
       "PRODUCT_PRODUCT_PROPERTIES += service.adb.tcp.port=5555 persist.adb.tcp.port=5555\n"
       "PRODUCT_COPY_FILES += \\\n"
       "    $(LOCAL_PATH)/hk1box/init.hk1box.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.hk1box.rc \\\n"
