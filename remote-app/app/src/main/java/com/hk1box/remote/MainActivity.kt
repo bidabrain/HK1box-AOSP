@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        state = RemoteState(this, IrRemote(this), BtRemote(this))
+        state = RemoteState(this, IrRemote(this), BtRemote.get(this))
         val actions = BtActions(
             grant = {
                 askPermissions.launch(
@@ -160,16 +160,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (state.mode == Mode.BT) {
-            state.bt.start()
-            state.bt.refreshBonded()
-        }
+        if (state.mode == Mode.BT) state.bt.resume()
     }
 
-    override fun onDestroy() {
-        state.bt.stop()
-        super.onDestroy()
-    }
+    // No bt.stop() in onDestroy: the HID registration (and the link to the box) outlives the
+    // activity, so reopening the app does not have to register and reconnect.
 }
 
 /** Bluetooth set-up steps that need the activity (permission and system dialogs). */
@@ -430,6 +425,7 @@ private fun btStatusText(bt: BtRemote): String = when (bt.status) {
     BtRemote.Status.OFF -> "手机蓝牙未打开"
     BtRemote.Status.NO_PERMISSION -> "需要蓝牙权限"
     BtRemote.Status.STARTING -> "蓝牙启动中…"
+    BtRemote.Status.FAILED -> "蓝牙遥控启动失败"
     BtRemote.Status.WAITING -> "等待盒子连接"
     BtRemote.Status.CONNECTING -> "正在连接 ${bt.hostName ?: "盒子"}…"
     BtRemote.Status.CONNECTED -> "已连接 ${bt.hostName ?: "盒子"}"
@@ -494,6 +490,10 @@ private fun BtPanel(bt: BtRemote, actions: BtActions) {
                 PanelButton("打开蓝牙", actions.enable)
             }
             BtRemote.Status.STARTING -> PanelText("正在启动蓝牙遥控…")
+            BtRemote.Status.FAILED -> {
+                PanelText("蓝牙遥控没能在手机上启动，可能被别的蓝牙键盘类 App 占用，或手机蓝牙状态异常。")
+                PanelButton("重试", bt::restart)
+            }
             BtRemote.Status.WAITING, BtRemote.Status.CONNECTING, BtRemote.Status.CONNECTED -> {
                 if (bt.bonded.isNotEmpty()) {
                     PanelText("已配对的设备，点一下连接：")

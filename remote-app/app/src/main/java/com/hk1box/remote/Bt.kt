@@ -25,10 +25,15 @@ import java.util.concurrent.Executors
  *
  * Pairing: make the phone discoverable, then pair it from the box (Settings > Connected
  * devices > Pair new device). The paired box is remembered and reconnected on start.
+ *
+ * One instance per process ([get]): the HID registration outlives the activity, so closing and
+ * reopening the app keeps (or quickly restores) the link. The system allows one HID device app
+ * at a time and may still hold a registration from an earlier instance of this app, so every
+ * registration first clears ours, and a lost registration is retried.
  */
 @SuppressLint("MissingPermission") // every entry point checks hasPermission() first
-class BtRemote(private val context: Context) : RemoteLink {
-    enum class Status { UNSUPPORTED, OFF, NO_PERMISSION, STARTING, WAITING, CONNECTING, CONNECTED }
+class BtRemote private constructor(private val context: Context) : RemoteLink {
+    enum class Status { UNSUPPORTED, OFF, NO_PERMISSION, STARTING, FAILED, WAITING, CONNECTING, CONNECTED }
 
     var status by mutableStateOf(Status.STARTING)
         private set
@@ -48,6 +53,12 @@ class BtRemote(private val context: Context) : RemoteLink {
     @Volatile private var hid: BluetoothHidDevice? = null
     @Volatile private var host: BluetoothDevice? = null
     @Volatile private var held: RemoteKey? = null
+    @Volatile private var registered = false
+    /** Between our unregister/register calls: a "not registered" callback is expected then. */
+    @Volatile private var registering = false
+    /** Box to connect to as soon as the app is registered (user tap or saved box). */
+    @Volatile private var pending: BluetoothDevice? = null
+    private var attempts = 0
     private var started = false
 
     private fun ui(block: () -> Unit) = main.post(block)
@@ -71,16 +82,36 @@ class BtRemote(private val context: Context) : RemoteLink {
         if (!started) status = Status.UNSUPPORTED
     }
 
+    /** Activity resumed: start, or reconnect the saved box if the link dropped meanwhile. */
+    fun resume() {
+        if (!started) { start(); return }
+        refreshBonded()
+        if (registered && host == null && status == Status.WAITING) {
+            prefs.getString(KEY_HOST, null)
+                ?.let { addr -> adapter?.bondedDevices?.firstOrNull { it.address == addr } }
+                ?.let { connect(it) }
+        }
+    }
+
     fun stop() {
         if (!started) return
         started = false
         release()
+        main.removeCallbacksAndMessages(null)
         hid?.let {
             it.unregisterApp()
             adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it)
         }
         hid = null
         host = null
+        registered = false
+    }
+
+    /** "Retry" button: drop everything and start over. */
+    fun restart() {
+        stop()
+        attempts = 0
+        start()
     }
 
     fun refreshBonded() {
@@ -91,43 +122,92 @@ class BtRemote(private val context: Context) : RemoteLink {
 
     /** Connect to a paired box chosen by the user. */
     fun connect(device: BluetoothDevice) {
-        val h = hid ?: return
         status = Status.CONNECTING
         hostName = device.name ?: device.address
-        io.execute { if (!h.connect(device)) ui { status = Status.WAITING } }
+        val h = hid
+        if (h == null || !registered) {
+            // not registered (yet): connect once registration is back
+            pending = device
+            if (h != null) io.execute { register(h) }
+            return
+        }
+        io.execute {
+            if (!h.connect(device)) {
+                // the system lost our registration: register again, then connect
+                pending = device
+                registered = false
+                register(h)
+            }
+        }
+    }
+
+    /** Register the HID app, clearing a registration this app may still hold. Runs on [io]. */
+    private fun register(h: BluetoothHidDevice) {
+        registering = true
+        runCatching { h.unregisterApp() }
+        val sdp = BluetoothHidDeviceAppSdpSettings(
+            "HK1 遥控", "HK1 Box remote", "HK1",
+            BluetoothHidDevice.SUBCLASS1_COMBO, DESCRIPTOR,
+        )
+        if (!h.registerApp(sdp, null, null, io, callback)) {
+            registering = false
+            retryRegister()
+        }
+    }
+
+    /** Registration failed or was lost: try again a few times, then show the retry button. */
+    private fun retryRegister() {
+        if (!started) return
+        if (++attempts > MAX_ATTEMPTS) {
+            ui { status = Status.FAILED }
+            return
+        }
+        main.postDelayed({
+            hid?.let { h -> io.execute { if (!registered && !registering) register(h) } }
+        }, 1000L * attempts)
     }
 
     private val serviceListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             val h = proxy as BluetoothHidDevice
             hid = h
-            val sdp = BluetoothHidDeviceAppSdpSettings(
-                "HK1 遥控", "HK1 Box remote", "HK1",
-                BluetoothHidDevice.SUBCLASS1_COMBO, DESCRIPTOR,
-            )
-            if (!h.registerApp(sdp, null, null, io, callback)) ui { status = Status.UNSUPPORTED }
+            io.execute { register(h) }
         }
 
         override fun onServiceDisconnected(profile: Int) {
+            // Bluetooth turned off or its service restarted: start() again when it is back
             hid = null
             host = null
-            ui { status = Status.UNSUPPORTED }
+            registered = false
+            started = false
+            ui { status = if (adapter?.isEnabled == true) Status.STARTING else Status.OFF }
         }
     }
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (!registered && registering) return   // our own unregister before registering
+            registering = false
+            this@BtRemote.registered = registered
             if (!registered) {
-                if (started) ui { status = Status.WAITING }
+                // our registration is gone (another app took it, or the stack reset)
+                host = null
+                if (started) {
+                    ui { status = Status.STARTING }
+                    retryRegister()
+                }
                 return
             }
-            ui { status = Status.WAITING }
-            val target = pluggedDevice ?: prefs.getString(KEY_HOST, null)
+            attempts = 0
+            val target = pending ?: pluggedDevice ?: prefs.getString(KEY_HOST, null)
                 ?.let { addr -> adapter?.bondedDevices?.firstOrNull { it.address == addr } }
-            if (target != null) {
-                ui { status = Status.CONNECTING; hostName = target.name ?: target.address }
-                hid?.connect(target)
+            pending = null
+            if (target == null) {
+                ui { status = Status.WAITING }
+                return
             }
+            ui { status = Status.CONNECTING; hostName = target.name ?: target.address }
+            if (hid?.connect(target) != true) ui { status = Status.WAITING }
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
@@ -189,13 +269,22 @@ class BtRemote(private val context: Context) : RemoteLink {
         }
     }
 
-    private companion object {
-        const val KEY_HOST = "host"
-        const val ID_KEYBOARD: Byte = 1
-        const val ID_CONSUMER: Byte = 2
+    companion object {
+        @SuppressLint("StaticFieldLeak") // application context only
+        @Volatile private var instance: BtRemote? = null
+
+        fun get(context: Context): BtRemote =
+            instance ?: synchronized(this) {
+                instance ?: BtRemote(context.applicationContext).also { instance = it }
+            }
+
+        private const val MAX_ATTEMPTS = 3
+        private const val KEY_HOST = "host"
+        private const val ID_KEYBOARD: Byte = 1
+        private const val ID_CONSUMER: Byte = 2
 
         /** Report 1: boot-style keyboard (modifiers, reserved, 6 keys). Report 2: one 16-bit consumer usage. */
-        val DESCRIPTOR = byteArrayOf(
+        private val DESCRIPTOR = byteArrayOf(
             0x05, 0x01, 0x09, 0x06, 0xA1.toByte(), 0x01, 0x85.toByte(), ID_KEYBOARD,
             0x05, 0x07, 0x19, 0xE0.toByte(), 0x29, 0xE7.toByte(), 0x15, 0x00, 0x25, 0x01,
             0x75, 0x01, 0x95.toByte(), 0x08, 0x81.toByte(), 0x02,

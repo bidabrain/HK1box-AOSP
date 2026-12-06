@@ -12,8 +12,8 @@ android {
         applicationId = "com.hk1box.remote"
         minSdk = 28 // BluetoothHidDevice (Bluetooth mode)
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     // CI release signing: set HK1_KEYSTORE (path), HK1_KEYSTORE_PASSWORD, HK1_KEY_ALIAS and
