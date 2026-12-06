@@ -34,7 +34,7 @@ export MSYS_NO_PATHCONV=1
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$REPO/out/emmc"
 TABLE="$REPO/scripts/hk1_partitions_emmc.txt"
-ADB="adb -s ${HK1_ADB:-<box-ip>:5555}"
+ADB="adb ${HK1_ADB:+-s $HK1_ADB}"   # HK1_ADB=<box-ip>:5555 for network adb
 EMMC=/dev/block/mmcblk1            # eMMC in our 6.1 kernel (the TF card is mmcblk0)
 EMMC_SECTORS=122142720             # 64 GB SK Hynix in this box
 STOCK_KEEP_MIB=1494                # never write below this, except the protective MBR (LBA 0)

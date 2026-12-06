@@ -16,13 +16,24 @@ android {
         versionName = "1.2"
     }
 
+    // CI release signing: set HK1_KEYSTORE (path), HK1_KEYSTORE_PASSWORD, HK1_KEY_ALIAS and
+    // HK1_KEY_PASSWORD. Without them the release APK is signed with the local debug key.
+    val ks = System.getenv("HK1_KEYSTORE")?.takeIf { it.isNotBlank() && file(it).exists() }
+    signingConfigs {
+        if (ks != null) create("release") {
+            storeFile = file(ks)
+            storePassword = System.getenv("HK1_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("HK1_KEY_ALIAS")
+            keyPassword = System.getenv("HK1_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Personal sideloaded app: sign release with the local debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (ks != null) "release" else "debug")
         }
     }
     compileOptions {
