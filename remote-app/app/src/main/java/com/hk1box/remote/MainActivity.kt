@@ -1,5 +1,10 @@
 package com.hk1box.remote
 
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -7,6 +12,7 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -69,38 +75,108 @@ private object Palette {
     val dangerDim = Color(0xFF3A1E22)
 }
 
-/** UI-facing wrapper: sends through [IrRemote] and keeps the "last sent" line on the main thread. */
-class RemoteState(private val ir: IrRemote) {
-    val available get() = ir.available
+enum class Mode { IR, BT }
+
+/**
+ * UI-facing wrapper: sends through the current link (infrared or Bluetooth) and keeps the
+ * "last sent" line on the main thread. The chosen mode is remembered.
+ */
+class RemoteState(context: Context, val ir: IrRemote, val bt: BtRemote) {
+    private val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+    var mode by mutableStateOf(
+        if (prefs.getString("mode", null) == Mode.BT.name) Mode.BT else Mode.IR
+    )
+        private set
     var last by mutableStateOf("")
         private set
     private val main = Handler(Looper.getMainLooper())
+    private val link: RemoteLink get() = if (mode == Mode.BT) bt else ir
 
-    fun press(command: Int, label: String, repeat: Boolean) {
-        ir.press(command, repeat) { ok ->
-            val text = if (ok) "已发送 $label · 0x%02X".format(command) else "发送失败"
+    fun select(m: Mode) {
+        if (m == mode) return
+        link.release()
+        mode = m
+        last = ""
+        prefs.edit().putString("mode", m.name).apply()
+    }
+
+    fun press(key: RemoteKey, repeat: Boolean) {
+        val bt = mode == Mode.BT
+        link.press(key, repeat) { ok ->
+            val text = when {
+                !ok && bt -> "未连接盒子"
+                !ok -> "发送失败"
+                bt -> "已发送 ${key.label}"
+                else -> "已发送 ${key.label} · 0x%02X".format(key.ir)
+            }
             main.post { last = text }
         }
     }
 
-    fun release() = ir.release()
+    fun release() = link.release()
 }
 
 private val LocalRemote = staticCompositionLocalOf<RemoteState> { error("no remote") }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var state: RemoteState
+
+    private val askPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            state.bt.start()
+        }
+    private val askEnable =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            state.bt.start()
+        }
+    private val askDiscoverable =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val state = RemoteState(IrRemote(this))
+        state = RemoteState(this, IrRemote(this), BtRemote(this))
+        val actions = BtActions(
+            grant = {
+                askPermissions.launch(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) arrayOf(
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_ADVERTISE,
+                    ) else emptyArray()
+                )
+            },
+            enable = { askEnable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+            discoverable = {
+                askDiscoverable.launch(
+                    Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
+                )
+            },
+        )
         setContent {
-            CompositionLocalProvider(LocalRemote provides state) { RemoteScreen(state) }
+            CompositionLocalProvider(LocalRemote provides state) { RemoteScreen(state, actions) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (state.mode == Mode.BT) {
+            state.bt.start()
+            state.bt.refreshBonded()
+        }
+    }
+
+    override fun onDestroy() {
+        state.bt.stop()
+        super.onDestroy()
     }
 }
 
+/** Bluetooth set-up steps that need the activity (permission and system dialogs). */
+class BtActions(val grant: () -> Unit, val enable: () -> Unit, val discoverable: () -> Unit)
+
 @Composable
-private fun RemoteScreen(state: RemoteState) {
+private fun RemoteScreen(state: RemoteState, actions: BtActions) {
     var showDigits by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -111,8 +187,17 @@ private fun RemoteScreen(state: RemoteState) {
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Header(state.available)
-        if (!state.available) {
+        Header(state)
+        Spacer(Modifier.height(16.dp))
+        ModeSwitch(state.mode) {
+            state.select(it)
+            if (it == Mode.BT) state.bt.start()
+        }
+        if (state.mode == Mode.BT && state.bt.status != BtRemote.Status.CONNECTED) {
+            Spacer(Modifier.height(16.dp))
+            BtPanel(state.bt, actions)
+        }
+        if (state.mode == Mode.IR && !state.ir.available) {
             Spacer(Modifier.height(16.dp))
             Text(
                 "这台手机没有检测到红外发射器，按键不会发出信号。",
@@ -129,9 +214,9 @@ private fun RemoteScreen(state: RemoteState) {
         DPad()
         Spacer(Modifier.height(36.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            LabeledRound(Glyph.Back, "返回", Hk1Codes.BACK)
-            LabeledRound(Glyph.Home, "主页", Hk1Codes.HOME)
-            LabeledRound(Glyph.Menu, "菜单", Hk1Codes.MENU)
+            LabeledRound(Glyph.Back, RemoteKey.BACK)
+            LabeledRound(Glyph.Home, RemoteKey.HOME)
+            LabeledRound(Glyph.Menu, RemoteKey.MENU)
         }
         Spacer(Modifier.height(28.dp))
         VolumeBar()
@@ -144,7 +229,7 @@ private fun RemoteScreen(state: RemoteState) {
         ) { DigitPad() }
         Spacer(Modifier.height(20.dp))
         Text(
-            state.last.ifEmpty { "NEC · 厂商码 0xFE01" },
+            state.last.ifEmpty { if (state.mode == Mode.BT) "蓝牙 HID" else "NEC · 厂商码 0xFE01" },
             color = Palette.muted,
             fontSize = 12.sp,
         )
@@ -152,7 +237,11 @@ private fun RemoteScreen(state: RemoteState) {
 }
 
 @Composable
-private fun Header(available: Boolean) {
+private fun Header(state: RemoteState) {
+    val (ready, statusText) = when (state.mode) {
+        Mode.IR -> state.ir.available to (if (state.ir.available) "红外就绪" else "无红外发射器")
+        Mode.BT -> (state.bt.status == BtRemote.Status.CONNECTED) to btStatusText(state.bt)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("HK1 Box", color = Palette.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -162,24 +251,24 @@ private fun Header(available: Boolean) {
                     Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (available) Palette.accent else Palette.danger)
+                        .background(if (ready) Palette.accent else Palette.danger)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (available) "红外就绪" else "无红外发射器",
+                    statusText,
                     color = Palette.muted,
                     fontSize = 13.sp,
                 )
             }
         }
         PressSurface(
-            command = Hk1Codes.MUTE, label = "静音",
+            key = RemoteKey.MUTE,
             modifier = Modifier.size(48.dp), shape = CircleShape,
             base = Palette.surface, pressedColor = Palette.pressed,
         ) { GlyphIcon(Glyph.Mute, Palette.text, 22.dp) }
         Spacer(Modifier.width(12.dp))
         PressSurface(
-            command = Hk1Codes.POWER, label = "电源",
+            key = RemoteKey.POWER,
             modifier = Modifier.size(48.dp), shape = CircleShape,
             base = Palette.dangerDim, pressedColor = Palette.danger.copy(alpha = 0.35f),
         ) { GlyphIcon(Glyph.Power, Palette.danger, 22.dp) }
@@ -197,20 +286,20 @@ private fun DPad() {
         contentAlignment = Alignment.Center,
     ) {
         val arrow = Modifier.size(84.dp)
-        PressSurface(Hk1Codes.UP, "上", arrow.align(Alignment.TopCenter), CircleShape, repeat = true) { p ->
+        PressSurface(RemoteKey.UP, arrow.align(Alignment.TopCenter), CircleShape, repeat = true) { p ->
             GlyphIcon(Glyph.Up, if (p) Palette.accent else Palette.text, 30.dp)
         }
-        PressSurface(Hk1Codes.DOWN, "下", arrow.align(Alignment.BottomCenter), CircleShape, repeat = true) { p ->
+        PressSurface(RemoteKey.DOWN, arrow.align(Alignment.BottomCenter), CircleShape, repeat = true) { p ->
             GlyphIcon(Glyph.Down, if (p) Palette.accent else Palette.text, 30.dp)
         }
-        PressSurface(Hk1Codes.LEFT, "左", arrow.align(Alignment.CenterStart), CircleShape, repeat = true) { p ->
+        PressSurface(RemoteKey.LEFT, arrow.align(Alignment.CenterStart), CircleShape, repeat = true) { p ->
             GlyphIcon(Glyph.Left, if (p) Palette.accent else Palette.text, 30.dp)
         }
-        PressSurface(Hk1Codes.RIGHT, "右", arrow.align(Alignment.CenterEnd), CircleShape, repeat = true) { p ->
+        PressSurface(RemoteKey.RIGHT, arrow.align(Alignment.CenterEnd), CircleShape, repeat = true) { p ->
             GlyphIcon(Glyph.Right, if (p) Palette.accent else Palette.text, 30.dp)
         }
         PressSurface(
-            command = Hk1Codes.OK, label = "确定",
+            key = RemoteKey.OK,
             modifier = Modifier
                 .size(104.dp)
                 .border(2.dp, Palette.accent.copy(alpha = 0.55f), CircleShape),
@@ -223,13 +312,13 @@ private fun DPad() {
 }
 
 @Composable
-private fun LabeledRound(glyph: Glyph, label: String, command: Int) {
+private fun LabeledRound(glyph: Glyph, key: RemoteKey) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        PressSurface(command, label, Modifier.size(64.dp), CircleShape, base = Palette.surface) { p ->
+        PressSurface(key, Modifier.size(64.dp), CircleShape, base = Palette.surface) { p ->
             GlyphIcon(glyph, if (p) Palette.accent else Palette.text, 24.dp)
         }
         Spacer(Modifier.height(8.dp))
-        Text(label, color = Palette.muted, fontSize = 12.sp)
+        Text(key.label, color = Palette.muted, fontSize = 12.sp)
     }
 }
 
@@ -244,11 +333,11 @@ private fun VolumeBar() {
             .background(Palette.surface),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PressSurface(Hk1Codes.VOL_DOWN, "音量-", Modifier.weight(1f).height(64.dp), RectShapeLeft, repeat = true) { p ->
+        PressSurface(RemoteKey.VOL_DOWN, Modifier.weight(1f).height(64.dp), RectShapeLeft, repeat = true) { p ->
             GlyphIcon(Glyph.Minus, if (p) Palette.accent else Palette.text, 24.dp)
         }
         Text("音量", color = Palette.muted, fontSize = 13.sp)
-        PressSurface(Hk1Codes.VOL_UP, "音量+", Modifier.weight(1f).height(64.dp), RectShapeRight, repeat = true) { p ->
+        PressSurface(RemoteKey.VOL_UP, Modifier.weight(1f).height(64.dp), RectShapeRight, repeat = true) { p ->
             GlyphIcon(Glyph.Plus, if (p) Palette.accent else Palette.text, 24.dp)
         }
     }
@@ -284,7 +373,7 @@ private fun DigitPad() {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for (n in row) {
                     PressSurface(
-                        Hk1Codes.digit(n), "$n",
+                        RemoteKey.digit(n),
                         Modifier.size(width = 76.dp, height = 52.dp), RoundedCornerShape(16.dp),
                         base = Palette.surface,
                     ) { p ->
@@ -297,13 +386,12 @@ private fun DigitPad() {
 }
 
 /**
- * A pressable area that sends [command] on finger down and stops on finger up.
+ * A pressable area that sends [key] on finger down and stops on finger up.
  * [repeat] keys keep sending while held.
  */
 @Composable
 private fun PressSurface(
-    command: Int,
-    label: String,
+    key: RemoteKey,
     modifier: Modifier,
     shape: Shape,
     repeat: Boolean = false,
@@ -323,11 +411,11 @@ private fun PressSurface(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(color)
-            .pointerInput(command) {
+            .pointerInput(key) {
                 detectTapGestures(onPress = {
                     pressed = true
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    remote.press(command, label, repeat)
+                    remote.press(key, repeat)
                     tryAwaitRelease()
                     remote.release()
                     pressed = false
@@ -335,4 +423,114 @@ private fun PressSurface(
             },
         contentAlignment = Alignment.Center,
     ) { content(pressed) }
+}
+
+private fun btStatusText(bt: BtRemote): String = when (bt.status) {
+    BtRemote.Status.UNSUPPORTED -> "这台手机不支持蓝牙遥控"
+    BtRemote.Status.OFF -> "手机蓝牙未打开"
+    BtRemote.Status.NO_PERMISSION -> "需要蓝牙权限"
+    BtRemote.Status.STARTING -> "蓝牙启动中…"
+    BtRemote.Status.WAITING -> "等待盒子连接"
+    BtRemote.Status.CONNECTING -> "正在连接 ${bt.hostName ?: "盒子"}…"
+    BtRemote.Status.CONNECTED -> "已连接 ${bt.hostName ?: "盒子"}"
+}
+
+/** Two-segment "红外 | 蓝牙" switch. */
+@Composable
+private fun ModeSwitch(mode: Mode, onSelect: (Mode) -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(shape)
+            .background(Palette.surface)
+            .padding(4.dp),
+    ) {
+        for ((m, text) in listOf(Mode.IR to "红外", Mode.BT to "蓝牙")) {
+            val selected = m == mode
+            val bg by animateColorAsState(if (selected) Palette.accentDim else Color.Transparent, label = "seg")
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(bg)
+                    .pointerInput(m) { detectTapGestures { onSelect(m) } },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text,
+                    color = if (selected) Palette.accent else Palette.muted,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/** Bluetooth set-up card, shown in Bluetooth mode until the box is connected. */
+@Composable
+private fun BtPanel(bt: BtRemote, actions: BtActions) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Palette.surface)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when (bt.status) {
+            BtRemote.Status.UNSUPPORTED -> PanelText(
+                "这台手机的系统没有开放蓝牙 HID 设备功能，蓝牙模式用不了，请用红外模式。"
+            )
+            BtRemote.Status.NO_PERMISSION -> {
+                PanelText("蓝牙模式需要\u201c附近的设备\u201d权限，用来连接盒子和让盒子搜索到手机。")
+                PanelButton("授予权限", actions.grant)
+            }
+            BtRemote.Status.OFF -> {
+                PanelText("手机蓝牙没有打开。")
+                PanelButton("打开蓝牙", actions.enable)
+            }
+            BtRemote.Status.STARTING -> PanelText("正在启动蓝牙遥控…")
+            BtRemote.Status.WAITING, BtRemote.Status.CONNECTING, BtRemote.Status.CONNECTED -> {
+                if (bt.bonded.isNotEmpty()) {
+                    PanelText("已配对的设备，点一下连接：")
+                    for (d in bt.bonded) {
+                        val name = runCatching { d.name }.getOrNull() ?: d.address
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Palette.surfaceHi)
+                                .pointerInput(d.address) { detectTapGestures { bt.connect(d) } }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) { Text(name, color = Palette.text, fontSize = 14.sp) }
+                    }
+                }
+                PanelText(
+                    "第一次使用：点下面的按钮，然后在盒子上打开\u201c设置 → 已连接的设备 → 配对新设备\u201d，" +
+                        "选这台手机。配对后以后打开 App 会自动连接。"
+                )
+                PanelButton("让盒子搜索到本机（120 秒）", actions.discoverable)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelText(text: String) = Text(text, color = Palette.muted, fontSize = 13.sp)
+
+@Composable
+private fun PanelButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Palette.accentDim)
+            .pointerInput(text) { detectTapGestures { onClick() } },
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 }

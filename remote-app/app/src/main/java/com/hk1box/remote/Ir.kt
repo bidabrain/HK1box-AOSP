@@ -72,7 +72,7 @@ object Hk1Codes {
 }
 
 /** Sends frames on one background thread; holding a key resends the frame after a short delay. */
-class IrRemote(context: Context) {
+class IrRemote(context: Context) : RemoteLink {
     private val manager = context.getSystemService(ConsumerIrManager::class.java)
     val available: Boolean = manager?.hasIrEmitter() == true
 
@@ -88,8 +88,8 @@ class IrRemote(context: Context) {
         false
     }
 
-    /** Called on finger down. [repeat] keys keep firing while held. */
-    fun press(command: Int, repeat: Boolean, onResult: (Boolean) -> Unit) {
+    override fun press(key: RemoteKey, repeat: Boolean, onResult: (Boolean) -> Unit) {
+        val command = key.ir
         holdJob?.cancel()
         holdJob = scope.launch {
             onResult(transmit(command))
@@ -102,8 +102,7 @@ class IrRemote(context: Context) {
         }
     }
 
-    /** Called on finger up. */
-    fun release() {
+    override fun release() {
         holdJob?.cancel()
         holdJob = null
     }

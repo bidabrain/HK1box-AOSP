@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "com.hk1box.remote"
-        minSdk = 26
+        minSdk = 28 // BluetoothHidDevice (Bluetooth mode)
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildTypes {
