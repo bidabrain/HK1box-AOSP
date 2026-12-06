@@ -5,8 +5,24 @@
 DOCK=cu.axel.smartdock
 log() { /system/bin/log -t hk1_setup "$*"; }
 
+# Desktop or TV mode (persist.sys.hk1.tv=1, chosen with the "切换模式" app, which reboots).
+# TV mode: FLauncher home, no dock, no freeform windows (apps open fullscreen), and the
+# framework drops the navigation bar. Desktop mode: Smart Dock and freeform windows.
+TV=$(getprop persist.sys.hk1.tv)
+FLAUNCHER=me.efesser.flauncher
+if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1; then
+  log "TV mode without FLauncher: back to desktop mode"
+  setprop persist.sys.hk1.tv 0
+  TV=0
+  cmd role add-role-holder android.app.role.HOME "$DOCK" 0
+fi
+
 # Desktop windowing
-settings put global enable_freeform_support 1
+if [ "$TV" = 1 ]; then
+  settings put global enable_freeform_support 0
+else
+  settings put global enable_freeform_support 1
+fi
 settings put global force_resizable_activities 1
 settings put global enable_non_resizable_multi_window 1
 wm set-ignore-orientation-request true
@@ -24,12 +40,25 @@ if pm path "$DOCK" >/dev/null 2>&1; then
   cmd notification allow_listener "$DOCK/.services.NotificationService"
   svc="$DOCK/.services.DockService"
   cur=$(settings get secure enabled_accessibility_services)
-  case "$cur" in
-    *"$svc"*) ;;
-    ""|null) settings put secure enabled_accessibility_services "$svc" ;;
-    *) settings put secure enabled_accessibility_services "$cur:$svc" ;;
-  esac
-  settings put secure accessibility_enabled 1
+  if [ "$TV" = 1 ]; then
+    # The dock is an accessibility service: stop it in TV mode.
+    new=""
+    for s in $(echo "$cur" | tr ':' ' '); do
+      [ "$s" = "$svc" ] || [ "$s" = null ] || new="${new:+$new:}$s"
+    done
+    if [ -z "$new" ]; then
+      settings delete secure enabled_accessibility_services >/dev/null
+    elif [ "$new" != "$cur" ]; then
+      settings put secure enabled_accessibility_services "$new"
+    fi
+  else
+    case "$cur" in
+      *"$svc"*) ;;
+      ""|null) settings put secure enabled_accessibility_services "$svc" ;;
+      *) settings put secure enabled_accessibility_services "$cur:$svc" ;;
+    esac
+    settings put secure accessibility_enabled 1
+  fi
 
   # Launcher3 must stay enabled: it provides the Recents screen (its taskbar is turned off
   # by ro.hk1.desktop). Builds before 2026-12-02 disabled it; undo that.
@@ -117,4 +146,17 @@ EOF
   setprop persist.hk1.preinstall_done 1
   log "first boot: bundled apps installed"
 fi
+
+# Bundled apps added to the ROM after a box was set up (the first-boot install above has
+# already run there): install each once, so an update brings them in; later uninstalls stick.
+for name in FLauncher; do
+  key=persist.hk1.pre.$(echo "$name" | tr 'A-Z' 'a-z')
+  [ "$(getprop "$key")" = 1 ] && continue
+  apk="$PRE/$name.pkg"
+  if [ -f "$apk" ]; then
+    log "installing added app $apk"
+    pm install -r -S "$(stat -c %s "$apk")" < "$apk" >/dev/null 2>&1 || log "install failed: $apk"
+  fi
+  setprop "$key" 1
+done
 log "done"

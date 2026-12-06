@@ -1,0 +1,13 @@
+// HK1 Box "切换模式": switch between the desktop (Smart Dock, freeform windows) and TV mode
+// (FLauncher, fullscreen apps, no dock or navigation bar). Sets persist.sys.hk1.tv, the
+// home role, the dock service and freeform support, then reboots; hk1_setup.sh re-applies
+// the mode on every boot. Runs as the system uid to do all of that.
+android_app {
+    name: "HK1ModeSwitch",
+    srcs: ["app/src/**/*.java"],
+    manifest: "app/AndroidManifest.xml",
+    resource_dirs: ["app/res"],
+    platform_apis: true,
+    certificate: "platform",
+    system_ext_specific: true,
+}

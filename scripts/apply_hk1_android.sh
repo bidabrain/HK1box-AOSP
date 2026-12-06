@@ -48,9 +48,11 @@ cp "$SMARTDOCK_APK" hk1box/smartdock/SmartDock.apk
 # Apps installed as normal (updatable) user apps on first boot by hk1_setup.sh. Not system
 # apps: their JNI libs are compressed, so they could not run from /product.
 mkdir -p hk1box/preinstall
-for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg"; do
+# FLauncher: TV-mode home (github.com/osrosal/flauncher v2025.07.001, GPL-3.0).
+for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg" \
+         "flauncher/flauncher-arm64-v8a-release.apk:FLauncher.pkg"; do
   src="$REPO/out/apk/${a%%:*}"
-  [ -s "$src" ] || { echo "missing $src (F-Droid)" >&2; exit 1; }
+  [ -s "$src" ] || { echo "missing $src (F-Droid / GitHub release)" >&2; exit 1; }
   cp "$src" "hk1box/preinstall/${a##*:}"
 done
 chmod 0755 hk1box/hk1_setup.sh hk1box/hk1_wifi_ps.sh
@@ -150,13 +152,14 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
+      "    $(LOCAL_PATH)/hk1box/preinstall/FLauncher.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/FLauncher.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/user.js:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/user.js \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.xml \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix.onboarding.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix.onboarding.xml \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.preferences_pb:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.preferences_pb \\\n"
       "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
-      "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app\n"
-      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock hk1_upload HK1Upload\n"
+      "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app, mode switch\n"
+      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap SmartDock hk1_upload HK1Upload HK1ModeSwitch\n"
       "endif\n")
 
 # Desktop density: sw720dp on 1080p so apps (WeChat) treat the box as a tablet.
@@ -194,6 +197,10 @@ open("device.mk", "a").write(
 # the knob AOSP uses for slow hardware (cuttlefish sets it via androidboot).
 open("device.mk", "a").write(
     "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += ro.hw_timeout_multiplier=3\nendif\n")
+# Bluetooth keyboards / remotes (incl. the phone app's Bluetooth mode, a HID device): yukawa
+# only enables GATT and hearing aids; AOSP 14 turns profiles on with bluetooth.profile.* props.
+open("device.mk", "a").write(
+    "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += bluetooth.profile.hid.host.enabled=true\nendif\n")
 # UI speed (measured 2026-12-05 with SurfaceFlinger timestats): the mainline meson DRM driver
 # gives Android one RGB plane, so SurfaceFlinger composes every frame on the Mali-G31 (~19 ms
 # at 1080p). Layer caching flattens the static layers (wallpaper, desktop, bars) so a moving
@@ -296,21 +303,39 @@ CVM=frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdeco
 NBC=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarController.java
 NB=frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBar.java
 TBM=packages/apps/Launcher3/quickstep/src/com/android/launcher3/taskbar/TaskbarManager.java
+#  - TV mode (persist.sys.hk1.tv=1, set by the "切换模式" app, takes effect on reboot): no
+#    navigation bar at all, so no empty strip is reserved for the (stopped) dock. Freeform
+#    windowing is turned off by hk1_setup.sh / the app (enable_freeform_support=0), so apps
+#    open fullscreen without captions and the desktop patches below have nothing to act on.
+DP=frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java
 git -C frameworks/base checkout -q -- "${NBC#frameworks/base/}" "${NB#frameworks/base/}" "${WS#frameworks/base/}" "${DWS#frameworks/base/}" \
-    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}" "${TLPM#frameworks/base/}" "${CVM#frameworks/base/}"
+    "${TDA#frameworks/base/}" "${TOP#frameworks/base/}" "${TLPM#frameworks/base/}" "${CVM#frameworks/base/}" "${DP#frameworks/base/}"
 git -C packages/apps/Launcher3 checkout -q -- "${TBM#packages/apps/Launcher3/}"
-python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" "$TLPM" "$CVM" <<'PY'
+python3 - "$NBC" "$NB" "$TBM" "$WS" "$DWS" "$TDA" "$TOP" "$TLPM" "$CVM" "$DP" <<'PY'
 import sys
-nbc, nb, tbm, ws, dws, tda, top, tlpm, cvm = sys.argv[1:]
-PROP = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
+nbc, nb, tbm, ws, dws, tda, top, tlpm, cvm, dp = sys.argv[1:]
+# HK1 = the HK1 box build. PROP = desktop mode: HK1 and not TV mode (persist.sys.hk1.tv).
+HK1 = 'android.os.SystemProperties.getBoolean("ro.hk1.desktop", false)'
+PROP = ('(' + HK1 + '\n                    && !android.os.SystemProperties.getBoolean('
+        '"persist.sys.hk1.tv", false))')
 
 def patch(path, old, new):
     s = open(path).read()
     assert s.count(old) == 1, (path, old)
     open(path, "w").write(s.replace(old, new))
 
+patch(dp, "            } else if (\"0\".equals(navBarOverride)) {\n"
+          "                mHasNavigationBar = true;\n"
+          "            }\n",
+          "            } else if (\"0\".equals(navBarOverride)) {\n"
+          "                mHasNavigationBar = true;\n"
+          "            }\n"
+          "            if (" + HK1 + "\n"
+          "                    && android.os.SystemProperties.getBoolean(\"persist.sys.hk1.tv\", false)) {\n"
+          "                mHasNavigationBar = false; // HK1 TV mode: remote keys, no dock strip\n"
+          "            }\n")
 patch(nbc, "        boolean taskbarEnabled = (mIsLargeScreen ||",
-           "        boolean taskbarEnabled = !" + PROP + " && (mIsLargeScreen ||")
+           "        boolean taskbarEnabled = !" + HK1 + " && (mIsLargeScreen ||")
 patch(nb, "        lp.setTrustedOverlay();\n        return lp;\n",
           "        lp.setTrustedOverlay();\n"
           "        if (" + PROP + ") {\n"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV launcher banner (16:9): orange card with the same icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="160"
+    android:viewportHeight="90">
+    <path
+        android:fillColor="#F57C00"
+        android:pathData="M0,0h160v90h-160z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52,20h56v36h-22v8h10v6h-32v-6h10v-8h-22zM58,26v24h44v-24z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M66,34h20v-6l10,10l-10,10v-6h-20z" />
+</vector>
