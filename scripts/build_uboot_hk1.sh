@@ -34,6 +34,34 @@ sed -i "s|#include <configs/meson64_android.h>|#define ANDROID_MMCDEV \"$MMCDEV\
 # Partition table (shared with make_hk1_sdcard.sh / make_hk1_emmc.sh).
 python3 "$REPO/scripts/hk1_uboot_parts.py" include/configs/hk1box_android.h "$TABLE"
 
+# eMMC: the stock bootloader occupies LBA 1.., where the primary GPT would go, so this u-boot only
+# ever writes the protective MBR (LBA 0) and the backup GPT (last 33 sectors). Compile-time, so
+# no GPT write in this u-boot (gpt write, fastboot) can touch the stock bootloader.
+if [ "$HK1_STORAGE" = emmc ]; then
+  sed -i "s|#include <configs/meson64_android.h>|#define HK1_GPT_BACKUP_ONLY\n#include <configs/meson64_android.h>|" \
+      include/configs/hk1box_android.h
+fi
+python3 - disk/part_efi.c <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = """	/* Write the First GPT to the block right after the Legacy MBR */
+	if (blk_dwrite(desc, 1, 1, gpt_h) != 1)
+		goto err;
+
+	if (blk_dwrite(desc, le64_to_cpu(gpt_h->partition_entry_lba),
+		       pte_blk_cnt, gpt_e) != pte_blk_cnt)
+		goto err;
+"""
+new = """#ifdef HK1_GPT_BACKUP_ONLY
+	/* HK1 Box eMMC: LBA 1.. hold the stock bootloader; backup GPT only */
+	printf("HK1: writing backup GPT only (%u sectors)\\n", (u32)desc->lba);
+#else
+""" + old + "#endif\n"
+assert s.count(old) == 1, "write_gpt_table: primary GPT write not found"
+open(p, "w").write(s.replace(old, new))
+PY
+grep -q HK1_GPT_BACKUP_ONLY disk/part_efi.c
+
 # 2. meson64_android.h: overridable mmcdev, DTB/DTBO index 2 for hk1box, optional GPT check.
 python3 "$REPO/scripts/hk1_uboot_patch.py" include/configs/meson64_android.h
 
@@ -53,10 +81,18 @@ grep -q '#define STDOUT_CFG "serial"' include/configs/meson64.h
 #             fails with the backup-GPT-only eMMC layout);
 #          2. debug hook: run hk1.scr from the TF card's FAT partition if present, with the u-boot
 #             console back on the screen (read-only on the card).
-cat >> configs/hk1box_android_ab_defconfig <<'EOF'
-CONFIG_USE_PREBOOT=y
-CONFIG_PREBOOT="if part start mmc ${mmcdev} logo hk1_ls && part size mmc ${mmcdev} logo hk1_lz && mmc dev ${mmcdev} && mmc read 0x10000000 ${hk1_ls} ${hk1_lz}; then bmp display 0x10000000 m m; fi; for d in 1 0; do if fatload mmc ${d}:1 0x8000000 hk1.scr; then setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo hk1.scr from mmc ${d}; setenv hk1dev ${d}; source 0x8000000; fi; done"
-EOF
+LOGO='if part start mmc ${mmcdev} logo hk1_ls && part size mmc ${mmcdev} logo hk1_lz && mmc dev ${mmcdev} && mmc read 0x10000000 ${hk1_ls} ${hk1_lz}; then bmp display 0x10000000 m m; fi; '
+SCR='for d in 1 0; do if fatload mmc ${d}:1 0x8000000 hk1.scr; then setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo hk1.scr from mmc ${d}; setenv hk1dev ${d}; source 0x8000000; fi; done; '
+if [ "$HK1_STORAGE" = emmc ]; then
+  # eMMC, after the TF debug hook (so a TF card can still take over): if the backup GPT is
+  # missing or does not match ${partitions} (first boot after a USB burn, or another eMMC size),
+  # write it for this eMMC's real size; userdata gets the rest. Then the logo.
+  GPT='if gpt verify mmc ${mmcdev} ${partitions}; then; else echo HK1: creating the eMMC partition table; gpt write mmc ${mmcdev} ${partitions}; fi; '
+  PREBOOT="$SCR$GPT$LOGO"
+else
+  PREBOOT="$LOGO$SCR"
+fi
+printf 'CONFIG_USE_PREBOOT=y\nCONFIG_PREBOOT="%s"\n' "${PREBOOT%; }" >> configs/hk1box_android_ab_defconfig
 
 export CROSS_COMPILE=aarch64-linux-gnu-
 make -s hk1box_android_ab_defconfig

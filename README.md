@@ -70,6 +70,14 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
 
 ## 安装
 
+- **USB 线刷包**（推荐，不需要 TF 卡）：`scripts/make_hk1_burn.sh` 生成 `out/burn/hk1box-aosp14-usbburn.img`，用 Amlogic USB Burning Tool 刷入。
+  - 以 SlimBOX AOSP 9.20 的线刷包为底：原厂 bootloader、DDR 初始化保持不变，所以随时可以再刷回原厂或 SlimBOX。
+  - 分区表：原厂分区保留到 `tee`，之后是一个从 1494 MiB 铺到 eMMC 末尾的 `hk1aosp` 分区，装我们的 u-boot、boot、dtbo、super 等（稀疏镜像）。
+  - 启动：原厂 u-boot 用出厂默认的 `storeboot` 读取 `boot` 分区。这里放的是一个安卓启动镜像，内核是我们的 u-boot（ARM64 Image 头加一段跳板代码，`android/hk1box/tools/uboot_tramp.S`）。不用改原厂 env。
+  - **自适应容量**：第一次开机时，我们的 u-boot 发现 eMMC 末尾没有分区表（或和 `hk1_partitions_emmc.txt` 不符），会按实际容量写出备份 GPT，userdata 占满剩余空间。
+    - 这个 u-boot 编译时就规定只写 LBA 0 和末尾 33 个扇区（`HK1_GPT_BACKUP_ONLY`），不会覆盖 LBA 1 起的原厂 bootloader。
+  - 刷机会清空 eMMC 上的全部数据。
+  - 目前只在 64 GB 的盒子上实测过启动链和自动建分区表；整包用 USB Burning Tool 实刷还没测过。
 - **TF 卡**：用 `scripts/make_hk1_sdcard.sh` 生成整卡镜像，再用 balenaEtcher 或 Rufus 写卡。
   - 原厂 u-boot 会通过 TF 卡上的 autoscript 引导我们的 u-boot，不会写 eMMC。
 - **eMMC**：先从 TF 卡系统启动，再在电脑上运行 `scripts/make_hk1_emmc.sh`，用法见脚本开头。
