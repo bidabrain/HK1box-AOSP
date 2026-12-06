@@ -279,15 +279,17 @@ PY
 #    strip Smart Dock draws in (overlay dimens), so apps lay out above the dock.
 #  - Launcher3 stays enabled as the Recents provider but never shows its taskbar.
 cd "$AOSP"
-#  - No camera on the HK1: drop the AOSP Camera2 app that handheld_product.mk adds.
-HP=build/make/target/product/handheld_product.mk
-git -C build/make checkout -q -- "${HP#build/make/}"
-python3 - "$HP" <<'PY'
-import sys
-p = sys.argv[1]; s = open(p).read()
-s = s.replace("    Camera2 \\\n", "    $(if $(filter true,$(TARGET_HK1BOX)),,Camera2) \\\n", 1)
-assert "TARGET_HK1BOX" in s, "Camera2 entry not found in " + p
-open(p, "w").write(s)
+#  - Stock AOSP apps the box has no use for: Camera2 (no camera; handheld_product.mk) and
+#    Traceur / System Tracing (developer tool with a TV launcher icon; handheld_system.mk).
+git -C build/make checkout -q -- target/product/handheld_product.mk target/product/handheld_system.mk
+python3 - <<'PY'
+for p, app in (("build/make/target/product/handheld_product.mk", "Camera2"),
+               ("build/make/target/product/handheld_system.mk", "Traceur")):
+    s = open(p).read()
+    old = "    %s \\\n" % app
+    assert old in s, app + " entry not found in " + p
+    s = s.replace(old, "    $(if $(filter true,$(TARGET_HK1BOX)),,%s) \\\n" % app, 1)
+    open(p, "w").write(s)
 PY
 #  - Smart Dock's overlay windows are not hidden by HIDE_NON_SYSTEM_OVERLAY_WINDOWS (Settings,
 #    permission dialogs), otherwise the dock vanishes and there is no way home with a mouse.
