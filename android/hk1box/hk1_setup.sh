@@ -159,4 +159,36 @@ for name in FLauncher; do
   fi
   setprop "$key" 1
 done
+
+# FLauncher's app rows (its own database, created on its first start):
+#  - once: hide entries that make no sense there, through FLauncher's own "hidden" flag (they
+#    can be unhidden in FLauncher's settings): FLauncher itself (its one activity is both HOME
+#    and LEANBACK_LAUNCHER), Smart Dock (the desktop-mode home) and WebView Browser Tester.
+#  - every boot: FLauncher lists apps it found without a live install event (e.g. present before
+#    its first start) in no row, so they never show. Put such apps into "TV Applications":
+#    the mode switch app, and BB Cast if installed.
+db=/data/data/$FLAUNCHER/app_flutter/db.sqlite
+if [ -f "$db" ]; then
+  sql=""
+  [ "$(getprop persist.hk1.flauncher_selfhide)" = 1 ] || sql="UPDATE apps SET hidden = 1     WHERE package_name IN ('$FLAUNCHER', '$DOCK', 'org.chromium.webview_shell') AND hidden = 0;"
+  for p in com.hk1box.modeswitch com.bbcast.tv; do
+    sql="$sql INSERT INTO apps_categories (category_id, app_package_name, \"order\")
+      SELECT c.id, '$p', (SELECT IFNULL(MAX(\"order\"), -1) + 1 FROM apps_categories
+                          WHERE category_id = c.id)
+      FROM categories c WHERE c.name = 'TV Applications'
+        AND EXISTS (SELECT 1 FROM apps WHERE package_name = '$p' AND hidden = 0)
+        AND NOT EXISTS (SELECT 1 FROM apps_categories WHERE app_package_name = '$p');"
+  done
+  n=$(sqlite3 "$db" "$sql SELECT total_changes();" 2>/dev/null)
+  if [ -n "$n" ] && [ "$n" -ge 1 ]; then
+    # sqlite3 runs as root: give journal files it may have created back to the app
+    chown "$(stat -c %u:%g "$db")" "$db"*
+    chcon "$(stat -c %C "$db")" "$db"*
+    am force-stop "$FLAUNCHER"   # reloads its rows; HOME restarts it in TV mode
+    log "FLauncher: $n app row change(s)"
+  fi
+  # the hide step counts as done once FLauncher has listed those apps at all
+  [ -n "$(sqlite3 "$db" "SELECT 1 FROM apps WHERE package_name = '$FLAUNCHER';" 2>/dev/null)" ] &&
+    setprop persist.hk1.flauncher_selfhide 1
+fi
 log "done"
