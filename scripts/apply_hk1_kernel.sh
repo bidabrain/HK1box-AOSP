@@ -864,6 +864,22 @@ patch("codec_vp9.c", r'''	list_for_each_entry(tmp, &vp9->ref_frames_list, list) 
 ''')
 patch("codec_vp9.c", "\tif (!param->p.show_frame)\n\t\tcodec_vp9_rm_noshow_frame(sess);\n",
       "\tcodec_vp9_rm_noshow_frame(sess);\n")
+# A decoder interrupt that arrives after its session has left the core (stream-off, or the
+# HK1 preemption above, sets cur_sess to NULL while the hardware may still signal, and a
+# threaded handler can run after that) dereferenced NULL in vdec_isr: a kernel panic after ~2 h
+# of live TV. Such an interrupt belongs to no session: drop it.
+patch("vdec.c",
+      "\tstruct amvdec_session *sess = core->cur_sess;\n\n"
+      "\tsess->last_irq_jiffies = get_jiffies_64();\n",
+      "\tstruct amvdec_session *sess = READ_ONCE(core->cur_sess);\n\n"
+      "\tif (!sess)\n\t\treturn IRQ_HANDLED;   /* HK1 Box: late interrupt, no session */\n"
+      "\tsess->last_irq_jiffies = get_jiffies_64();\n")
+patch("vdec.c",
+      "\tstruct amvdec_session *sess = core->cur_sess;\n\n"
+      "\treturn sess->fmt_out->codec_ops->threaded_isr(sess);\n",
+      "\tstruct amvdec_session *sess = READ_ONCE(core->cur_sess);\n\n"
+      "\tif (!sess)\n\t\treturn IRQ_HANDLED;   /* HK1 Box: late interrupt, no session */\n"
+      "\treturn sess->fmt_out->codec_ops->threaded_isr(sess);\n")
 PY
 # Debug builds only (HK1_VDEC_DEBUG=1): compile the decoder's pr_debug/dev_dbg traces in; the
 # GKI kernel has no dynamic debug for modules. Output goes to dmesg at KERN_DEBUG.

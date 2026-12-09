@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HK1 Box: mains-powered, no battery. The Battery page only showed "Problem reading your
+     battery meter", so leave it out of the Settings home page. -->
+<resources>
+    <bool name="config_show_top_level_battery">false</bool>
+</resources>

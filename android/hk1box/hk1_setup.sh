@@ -1,16 +1,19 @@
 #!/system/bin/sh
 # HK1 Box desktop setup, run as root by init after boot_completed (init.hk1box.rc).
 # Every boot: re-assert the settings Smart Dock needs (appops can be lost on a framework
-# crash before they are written). First boot only: make Smart Dock the home app.
+# crash before they are written) and the home app of the current mode (TV or desktop).
 DOCK=cu.axel.smartdock
 log() { /system/bin/log -t hk1_setup "$*"; }
 
 # Desktop or TV mode (persist.sys.hk1.tv=1, chosen with the "切换模式" app, which reboots).
 # TV mode: FLauncher home, no dock, no freeform windows (apps open fullscreen), and the
 # framework drops the navigation bar. Desktop mode: Smart Dock and freeform windows.
+# TV mode is the default (init.hk1box.rc sets persist.sys.hk1.tv=1 when it is unset).
 TV=$(getprop persist.sys.hk1.tv)
 FLAUNCHER=me.efesser.flauncher
-if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1; then
+PRE=/product/hk1/preinstall
+# (on the first boot FLauncher is not installed yet: it comes from $PRE further down)
+if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1 && [ ! -f "$PRE/FLauncher.pkg" ]; then
   log "TV mode without FLauncher: back to desktop mode"
   setprop persist.sys.hk1.tv 0
   TV=0
@@ -30,6 +33,18 @@ wm set-ignore-orientation-request true
 # TV box: no lock screen, screen never turns off by itself
 locksettings set-disabled true
 settings put system screen_off_timeout 2147483647
+
+# Mains-powered, no battery: the health HAL reports "no power source, level 0", so SystemUI
+# showed a critical (red, flashing) battery state. Report AC power and a full level instead
+# (until "dumpsys battery reset"), and keep the debug build's StrictMode screen flash off.
+# Never "set present 1": with a battery "present" at level 0 BatteryService shuts the box down
+# (it did, before the level was raised); battery-less (present 0) it never does.
+dumpsys battery set ac 1
+dumpsys battery set level 100
+dumpsys battery set status 5
+setprop persist.sys.strictmode.visual 0
+# TV box: no battery icon in the status bar (rotate: the stock hidden icon)
+settings put secure icon_blacklist rotate,battery
 
 if pm path "$DOCK" >/dev/null 2>&1; then
   appops set "$DOCK" SYSTEM_ALERT_WINDOW allow
@@ -63,17 +78,10 @@ if pm path "$DOCK" >/dev/null 2>&1; then
   # Launcher3 must stay enabled: it provides the Recents screen (its taskbar is turned off
   # by ro.hk1.desktop). Builds before 2026-12-02 disabled it; undo that.
   pm enable com.android.launcher3 >/dev/null 2>&1
-
-  if [ "$(getprop persist.hk1.setup_done)" != 1 ]; then
-    cmd package set-home-activity "$DOCK/.activities.LauncherActivity"
-    setprop persist.hk1.setup_done 1
-    log "first boot: Smart Dock set as home"
-  fi
 fi
 
 # First boot only: install the bundled apps (browser, Chinese input) as normal user apps,
 # so they can be updated or uninstalled later.
-PRE=/product/hk1/preinstall
 FCITX=org.fcitx.fcitx5.android
 if [ "$(getprop persist.hk1.preinstall_done)" != 1 ]; then
   # The build refuses *.apk in PRODUCT_COPY_FILES, so they ship as *.pkg; stream them in.
@@ -81,6 +89,8 @@ if [ "$(getprop persist.hk1.preinstall_done)" != 1 ]; then
     [ -f "$apk" ] || continue
     log "installing $apk"
     pm install -r -S "$(stat -c %s "$apk")" < "$apk" >/dev/null 2>&1 || log "install failed: $apk"
+    # (counts for the "added app" step below too, so it is not installed a second time)
+    n=${apk##*/}; setprop "persist.hk1.pre.$(echo "${n%.pkg}" | tr 'A-Z' 'a-z')" 1
   done
   if pm path "$FCITX" >/dev/null 2>&1; then
     ime enable "$FCITX/.input.FcitxInputMethodService"
@@ -160,26 +170,53 @@ for name in FLauncher; do
   setprop "$key" 1
 done
 
+# Every boot (after the bundled apps are in): the home app of the mode, FLauncher in TV mode
+# (the default), Smart Dock in desktop mode. As the preferred HOME activity: a home role
+# change alone (what the mode switch app does) loses to a preferred activity set earlier.
+if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1; then
+  log "FLauncher is missing: desktop mode"
+  setprop persist.sys.hk1.tv 0   # the framework follows at the next boot
+  TV=0
+fi
+if [ "$TV" = 1 ]; then
+  home="$FLAUNCHER/.MainActivity"
+else
+  home="$DOCK/.activities.LauncherActivity"
+fi
+cmd package set-home-activity "$home" >/dev/null && log "home is $home"
+# First boot: Provision waits for this before it leaves (no "choose a home app" dialog).
+settings put global hk1_home_ready 1
+setprop persist.hk1.setup_done 1
+
 # FLauncher's app rows (its own database, created on its first start):
 #  - once: hide entries that make no sense there, through FLauncher's own "hidden" flag (they
 #    can be unhidden in FLauncher's settings): FLauncher itself (its one activity is both HOME
-#    and LEANBACK_LAUNCHER), Smart Dock (the desktop-mode home) and WebView Browser Tester.
-#  - every boot: FLauncher lists apps it found without a live install event (e.g. present before
-#    its first start) in no row, so they never show. Put such apps into "TV Applications":
-#    the mode switch app, and BB Cast if installed.
+#    and LEANBACK_LAUNCHER), Smart Dock (the desktop-mode home), WebView Browser Tester, and
+#    the phone-style apps of no use on a TV: Contacts, Calendar, Clock, Search, Gallery, Fcitx5's
+#    settings app (the Pinyin keyboard itself works without it).
+#  - apps it lists in no row (installed after its first start) are put into a row by
+#    hk1_flrows.sh, started at the end.
 db=/data/data/$FLAUNCHER/app_flutter/db.sqlite
+fl_listed() {
+  [ -n "$(sqlite3 "$db" "SELECT 1 FROM apps WHERE package_name = '$FLAUNCHER';" 2>/dev/null)" ]
+}
+# First boot in TV mode: FLauncher was installed just above, after the boot opened Smart Dock or
+# the home chooser. Bring it up and wait (up to a minute) until it has listed the apps, so the
+# rows below are fixed on this boot already.
+if [ "$TV" = 1 ] && [ "$(getprop persist.hk1.flauncher_selfhide)" != 1 ]; then
+  am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1
+  i=0
+  while [ $i -lt 30 ] && ! fl_listed; do sleep 2; i=$((i + 1)); done
+  sleep 2   # let it finish writing the whole list
+fi
 if [ -f "$db" ]; then
   sql=""
-  [ "$(getprop persist.hk1.flauncher_selfhide)" = 1 ] || sql="UPDATE apps SET hidden = 1     WHERE package_name IN ('$FLAUNCHER', '$DOCK', 'org.chromium.webview_shell') AND hidden = 0;"
-  for p in com.hk1box.modeswitch com.bbcast.tv; do
-    sql="$sql INSERT INTO apps_categories (category_id, app_package_name, \"order\")
-      SELECT c.id, '$p', (SELECT IFNULL(MAX(\"order\"), -1) + 1 FROM apps_categories
-                          WHERE category_id = c.id)
-      FROM categories c WHERE c.name = 'TV Applications'
-        AND EXISTS (SELECT 1 FROM apps WHERE package_name = '$p' AND hidden = 0)
-        AND NOT EXISTS (SELECT 1 FROM apps_categories WHERE app_package_name = '$p');"
-  done
-  n=$(sqlite3 "$db" "$sql SELECT total_changes();" 2>/dev/null)
+  [ "$(getprop persist.hk1.flauncher_selfhide)" = 1 ] || sql="UPDATE apps SET hidden = 1
+    WHERE package_name IN ('$FLAUNCHER', '$DOCK', 'org.chromium.webview_shell',
+      'com.android.contacts', 'com.android.calendar', 'com.android.deskclock',
+      'com.android.quicksearchbox', 'org.fcitx.fcitx5.android', 'com.android.gallery3d')
+      AND hidden = 0;"
+  [ -n "$sql" ] && n=$(sqlite3 "$db" "$sql SELECT total_changes();" 2>/dev/null) || n=""
   if [ -n "$n" ] && [ "$n" -ge 1 ]; then
     # sqlite3 runs as root: give journal files it may have created back to the app
     chown "$(stat -c %u:%g "$db")" "$db"*
@@ -188,7 +225,7 @@ if [ -f "$db" ]; then
     log "FLauncher: $n app row change(s)"
   fi
   # the hide step counts as done once FLauncher has listed those apps at all
-  [ -n "$(sqlite3 "$db" "SELECT 1 FROM apps WHERE package_name = '$FLAUNCHER';" 2>/dev/null)" ] &&
-    setprop persist.hk1.flauncher_selfhide 1
+  fl_listed && setprop persist.hk1.flauncher_selfhide 1
 fi
+start hk1_flrows
 log "done"

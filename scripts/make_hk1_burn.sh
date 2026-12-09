@@ -3,7 +3,8 @@
 # eMMC, for any eMMC size. Run in WSL after an HK1_STORAGE=emmc build of AOSP and u-boot:
 #   wsl -d Ubuntu-24.04 --cd /mnt/e/MyRepo/hk1box -- bash scripts/make_hk1_burn.sh [stock.img]
 # stock.img: SlimBOX AOSP 9.20 burn package (default rom/img/sbx_hk1_box_aosp_9_20.img); its
-# bootloader, DDR init, env defaults, recovery, logo, dtbo and vbmeta are kept as they are.
+# bootloader, DDR init, env defaults, recovery, dtbo and vbmeta are kept as they are (the logo
+# becomes the "android" wordmark).
 # Output: out/burn/hk1box-aosp14-usbburn.img
 #
 # How the burned box boots, with the stock bootloader and its *default* environment:
@@ -71,6 +72,21 @@ aarch64-linux-gnu-objcopy -O binary -j .text tramp.o tramp.bin
 $PY tramp tramp.bin "$UBOOT" uboot_image.bin
 $PY bootimg uboot_image.bin aml_dtb.dtb chain_boot.img
 
+# 2b. boot logo: the "android" wordmark instead of the stock SlimBOX picture, in both the stock
+#     'logo' partition (shown by the stock u-boot) and ours (shown by our u-boot). Made by
+#     tools/aml_logo.py (needs Pillow) from the AOSP boot animation mask; without Pillow here,
+#     the copies already in out/logo are used (make them on any machine with Pillow:
+#     python tools/aml_logo.py android-logo-mask.png <stock logo.PARTITION> out/logo).
+LOGOS="$REPO/out/logo"
+MASK="$(dirname "$P")/../../../../frameworks/base/core/res/assets/images/android-logo-mask.png"
+if python3 -c 'import PIL' 2>/dev/null; then
+  mkdir -p "$LOGOS"
+  python3 "$REPO/tools/aml_logo.py" "$MASK" stock/logo.PARTITION "$LOGOS"
+fi
+[ -s "$LOGOS/logo.PARTITION" ] && [ -s "$LOGOS/uboot_logo.bmp" ] ||
+  die "no boot logo in $LOGOS (see tools/aml_logo.py)"
+head -c 24 "$LOGOS/logo.PARTITION" | grep -q 'AML_RES!' || die "$LOGOS/logo.PARTITION: not an AML_RES image"
+
 # 3. hk1aosp: our partitions at their offsets from 1494 MiB (sectors, from the table)
 awk '{sub(/#.*/, "")} NF {print $1, $2, $3}' "$TABLE" | python3 -c '
 import sys
@@ -82,7 +98,7 @@ for name, size, *start in (l.split() for l in sys.stdin):
     print(name, pos, n); pos += n' > layout.txt
 [ "$(awk 'NR==1{print $2}' layout.txt)" = $((1494 * 2048)) ] || die "first partition not at 1494 MiB"
 $PY sparse layout.txt hk1aosp.simg \
-  hk1uboot="$UBOOT" logo=zero:2097152 misc=zero:524288 frp=zero:524288 \
+  hk1uboot="$UBOOT" logo="$LOGOS/uboot_logo.bmp" misc=zero:524288 frp=zero:524288 \
   dtbo_a="$P/dtbo-unsigned.img" dtbo_b="$P/dtbo-unsigned.img" \
   vbmeta_a=zero:524288 vbmeta_b=zero:524288 \
   boot_a="$P/boot.img" boot_b="$P/boot.img" super="$P/super.img" \
@@ -91,6 +107,6 @@ $PY sparse layout.txt hk1aosp.simg \
 # 4. the package
 $PY pack "$STOCK" "$OUT/hk1box-aosp14-usbburn.img" \
   -vendor.PARTITION -odm.PARTITION -system.PARTITION -product.PARTITION \
-  _aml_dtb.PARTITION=aml_dtb.dtb boot.PARTITION=chain_boot.img hk1aosp.PARTITION=hk1aosp.simg
+  _aml_dtb.PARTITION=aml_dtb.dtb boot.PARTITION=chain_boot.img logo.PARTITION="$LOGOS/logo.PARTITION" hk1aosp.PARTITION=hk1aosp.simg
 cp layout.txt aml_dtb.dtb chain_boot.img "$OUT/"
 ls -l "$OUT/hk1box-aosp14-usbburn.img"

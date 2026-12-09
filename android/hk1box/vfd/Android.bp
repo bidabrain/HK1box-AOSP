@@ -1,0 +1,7 @@
+// HK1 Box front-panel LED clock: FD650-class controller bit-banged over the GPIO chardev.
+cc_binary {
+    name: "hk1_vfd",
+    vendor: true,
+    srcs: ["hk1_vfd.c"],
+    cflags: ["-Wall", "-Werror"],
+}

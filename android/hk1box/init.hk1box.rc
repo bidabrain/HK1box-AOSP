@@ -10,6 +10,11 @@ on early-fs
 # SurfaceFlinger's GPU composition, which then ran slow (it ramps only on its own load).
 on boot
     write /sys/class/devfreq/ffe40000.gpu/governor performance
+    # Never suspend: the box has no power button, and waking from suspend by IR needs the
+    # stock BL30 to be armed with the power key code, which only the vendor kernel does. So the
+    # remote's power key only puts Android to sleep (screen and HDMI off, TV standby via CEC);
+    # hk1_ir keeps running and the next power key press wakes it.
+    write /sys/power/wake_lock hk1_no_suspend
 
 on property:sys.boot_completed=1
     write /sys/class/devfreq/ffe40000.gpu/governor performance
@@ -28,6 +33,13 @@ service hk1_ir /vendor/bin/hk1_ir
     group root input uhid
     seclabel u:r:hk1:s0
 
+# Front-panel LED clock (FD650-class controller on two GPIOs, bit-banged from user space).
+service hk1_vfd /vendor/bin/hk1_vfd clock
+    class main
+    user root
+    group root
+    seclabel u:r:hk1:s0
+
 # Desktop setup: Smart Dock as home, its permissions, tablet/freeform settings.
 service hk1_setup /vendor/bin/hk1_setup.sh
     class late_start
@@ -35,6 +47,13 @@ service hk1_setup /vendor/bin/hk1_setup.sh
     group root
     seclabel u:r:hk1:s0
     oneshot
+    disabled
+
+# Newly installed apps into FLauncher's rows (started by hk1_setup once it is done).
+service hk1_flrows /vendor/bin/hk1_flrows.sh
+    user root
+    group root
+    seclabel u:r:hk1:s0
     disabled
 
 # Optional Wi-Fi auto-join (only if out/hk1-wifi.conf existed at build time).
@@ -59,6 +78,12 @@ on property:hk1.upload.enable=1
 
 on property:hk1.upload.enable=0
     stop hk1_upload
+
+# TV mode (FLauncher, remote-friendly) by default: set it once the persistent properties are
+# loaded, before zygote starts, so the framework comes up in it on the very first boot.
+# The "切换模式" app (or hk1_setup, without FLauncher) changes it later.
+on property:ro.persistent_properties.ready=true
+    setprop persist.sys.hk1.tv ${persist.sys.hk1.tv:-1}
 
 on property:sys.boot_completed=1
     start hk1_setup

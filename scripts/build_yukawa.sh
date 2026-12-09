@@ -15,6 +15,11 @@ case "$BOARD" in
   *) echo "unknown BOARD=$BOARD" >&2; exit 1 ;;
 esac
 export TARGET_USE_TABLET_LAUNCHER=true
+# HK1_PUBLIC=1: a neutral build user and host (otherwise the build machine's user and host
+# names go into the fingerprint, ro.build.user and ro.build.host).
+if [ "${HK1_PUBLIC:-0}" = 1 ]; then
+  export BUILD_USERNAME=hk1box BUILD_HOSTNAME=hk1box
+fi
 # ccache must stay off: AOSP 14's build sandbox makes its cache dir read-only.
 unset USE_CCACHE CCACHE_EXEC
 
