@@ -54,8 +54,11 @@ cp "$SMARTDOCK_APK" hk1box/smartdock/SmartDock.apk
 # apps: their JNI libs are compressed, so they could not run from /product.
 mkdir -p hk1box/preinstall
 # FLauncher: TV-mode home (github.com/osrosal/flauncher v2025.07.001, GPL-3.0).
+# BB Cast: the default keyboard, Pinyin with the remote (github.com/imbbbbb/bb-cast v1.1.2,
+# PolyForm Noncommercial 1.0.0: only in free, non-commercial images, with its license and notice).
 for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg" \
-         "flauncher/flauncher-arm64-v8a-release.apk:FLauncher.pkg"; do
+         "flauncher/flauncher-arm64-v8a-release.apk:FLauncher.pkg" \
+         "bbcast/bb-cast-1.1.2.apk:BBCast.pkg"; do
   src="$REPO/out/apk/${a%%:*}"
   [ -s "$src" ] || { echo "missing $src (F-Droid / GitHub release)" >&2; exit 1; }
   cp "$src" "hk1box/preinstall/${a##*:}"
@@ -162,6 +165,7 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/FLauncher.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/FLauncher.pkg \\\n"
+      "    $(LOCAL_PATH)/hk1box/preinstall/BBCast.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/BBCast.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/user.js:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/user.js \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.xml \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix.onboarding.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix.onboarding.xml \\\n"

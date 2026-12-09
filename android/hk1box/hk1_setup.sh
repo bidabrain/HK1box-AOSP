@@ -83,6 +83,7 @@ fi
 # First boot only: install the bundled apps (browser, Chinese input) as normal user apps,
 # so they can be updated or uninstalled later.
 FCITX=org.fcitx.fcitx5.android
+BBCAST=com.bbcast.tv
 if [ "$(getprop persist.hk1.preinstall_done)" != 1 ]; then
   # The build refuses *.apk in PRODUCT_COPY_FILES, so they ship as *.pkg; stream them in.
   for apk in "$PRE"/*.pkg; do
@@ -125,6 +126,12 @@ EOF
       chmod 0660 "$dir/profile"
       chcon -R "$ctx" "$top"
     fi
+  fi
+  # BB Cast: the default keyboard (Pinyin typed with the remote's D-pad; Fcitx5's keyboard is
+  # made for touch). Fcitx5 stays enabled as the alternative.
+  if pm path "$BBCAST" >/dev/null 2>&1; then
+    ime enable "$BBCAST/.BbIme"
+    ime set "$BBCAST/.BbIme"
   fi
   # Fennec: seed its profile with the HK1 settings (hardware video, compositor) and skip the
   # first-run screens, before it is ever started. GeckoView picks up profiles.ini as is.

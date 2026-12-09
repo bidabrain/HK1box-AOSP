@@ -6,7 +6,7 @@
 
 ## 下载
 
-- **USB 线刷包**：[aosp14-v1.0](https://github.com/bidabrain/HK1box-AOSP/releases/tag/aosp14-v1.0)，下载 `hk1box-aosp14-usbburn.zip`（约 1 GB）。
+- **USB 线刷包**：[最新版](https://github.com/bidabrain/HK1box-AOSP/releases/latest)，下载 `hk1box-aosp14-usbburn.zip`（约 1 GB）。
   - 解压后用 Amlogic USB Burning Tool 刷入，步骤见 Release 页面的说明。
   - 只适用于 HK1 Box（S905X3），eMMC 至少 8 GB。刷机会清空 eMMC。
   - 可以用同一页的 `SHA256SUMS` 校验文件是否完整。
@@ -26,7 +26,7 @@
 - **启动方式**
   - TF 卡：一次性启动，不动 eMMC，用于测试和救砖
   - eMMC：装在原厂启动区之后，原厂 bootloader 保持不动
-- **预装应用**：Fennec 浏览器（已预设硬解和移动版网页）、Fcitx5 输入法、Smart Dock、FLauncher。都是首次开机时作为普通应用安装，可以正常更新和卸载
+- **预装应用**：Fennec 浏览器（已预设硬解和移动版网页）、BB Cast（默认输入法，用遥控器打拼音）、Fcitx5 输入法、Smart Dock、FLauncher。都是首次开机时作为普通应用安装，可以正常更新和卸载
 
 ## 手机遥控 App（`remote-app/`）
 
@@ -73,6 +73,7 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
    - Fennec
    - Fcitx5
    - FLauncher
+   - BB Cast（`out/apk/bbcast/bb-cast-1.1.2.apk`）
 2. **adb 公钥**：默认读取本机的 `~/.android/adbkey.pub`，让盒子从第一次开机就信任这台电脑。也可以用 `ADB_PUBKEY` 指定。
    - 给别人用的镜像（比如发布的线刷包）要加 `HK1_PUBLIC=1` 编译：不带公钥，也不带 Wi-Fi 配置。
 3. **开机自动连 Wi-Fi（可选）**：写在 `out/hk1-wifi.conf` 里，格式见脚本注释。
@@ -103,3 +104,5 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
   - [FLauncher](https://github.com/osrosal/flauncher)（GPL-3.0）
   - Fennec（MPL-2.0）
   - Fcitx5 Android（LGPL-2.1）
+  - [BB Cast](https://github.com/imbbbbb/bb-cast)（[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)，只允许非商业使用）
+    Required Notice: Copyright (c) 2026 小声逼逼 (https://github.com/imbbbbb)
