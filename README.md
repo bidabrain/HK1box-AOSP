@@ -4,6 +4,14 @@
 
 > 个人项目，只在一台 HK1 Box（4 GB 内存 / 64 GB eMMC，SK Hynix）上测试过。刷机有变砖风险，后果自负。
 
+## 下载
+
+- **USB 线刷包**：[aosp14-v1.0](https://github.com/bidabrain/HK1box-AOSP/releases/tag/aosp14-v1.0)，下载 `hk1box-aosp14-usbburn.zip`（约 1 GB）。
+  - 解压后用 Amlogic USB Burning Tool 刷入，步骤见 Release 页面的说明。
+  - 只适用于 HK1 Box（S905X3），eMMC 至少 8 GB。刷机会清空 eMMC。
+  - 可以用同一页的 `SHA256SUMS` 校验文件是否完整。
+- **手机遥控 App**：见[下面](#手机遥控-appremote-app)。
+
 ## 功能
 
 - **两种使用方式，可以切换**
@@ -78,7 +86,7 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
   - **自适应容量**：第一次开机时，我们的 u-boot 发现 eMMC 末尾没有分区表（或和 `hk1_partitions_emmc.txt` 不符），会按实际容量写出备份 GPT，userdata 占满剩余空间。
     - 这个 u-boot 编译时就规定只写 LBA 0 和末尾 33 个扇区（`HK1_GPT_BACKUP_ONLY`），不会覆盖 LBA 1 起的原厂 bootloader。
   - 刷机会清空 eMMC 上的全部数据。
-  - 目前只在 64 GB 的盒子上实测过启动链和自动建分区表；整包用 USB Burning Tool 实刷还没测过。
+  - 已在一台 64 GB 的盒子上用 USB Burning Tool 实际刷过；其他容量没有实机测试过。
 - **TF 卡**：用 `scripts/make_hk1_sdcard.sh` 生成整卡镜像，再用 balenaEtcher 或 Rufus 写卡。
   - 原厂 u-boot 会通过 TF 卡上的 autoscript 引导我们的 u-boot，不会写 eMMC。
 - **eMMC**：先从 TF 卡系统启动，再在电脑上运行 `scripts/make_hk1_emmc.sh`，用法见脚本开头。
