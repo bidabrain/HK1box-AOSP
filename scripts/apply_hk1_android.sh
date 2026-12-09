@@ -210,10 +210,13 @@ open("device.mk", "a").write(
 # the knob AOSP uses for slow hardware (cuttlefish sets it via androidboot).
 open("device.mk", "a").write(
     "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += ro.hw_timeout_multiplier=3\nendif\n")
-# Bluetooth keyboards / remotes (incl. the phone app's Bluetooth mode, a HID device): yukawa
-# only enables GATT and hearing aids; AOSP 14 turns profiles on with bluetooth.profile.* props.
+# Bluetooth keyboards / remotes (incl. the phone app's Bluetooth mode, a HID device), and
+# headphones / speakers (A2DP source, with AVRCP target for their volume and play buttons):
+# yukawa only enables GATT and hearing aids; AOSP 14 turns profiles on with bluetooth.profile.*
+# props. (yukawa already builds the Bluetooth audio HAL and its audio policy.)
 open("device.mk", "a").write(
-    "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += bluetooth.profile.hid.host.enabled=true\nendif\n")
+    "\nifeq ($(TARGET_HK1BOX), true)\nPRODUCT_VENDOR_PROPERTIES += bluetooth.profile.hid.host.enabled=true \\\n"
+    "    bluetooth.profile.a2dp.source.enabled=true bluetooth.profile.avrcp.target.enabled=true\nendif\n")
 # UI speed (measured 2026-12-05 with SurfaceFlinger timestats): the mainline meson DRM driver
 # gives Android one RGB plane, so SurfaceFlinger composes every frame on the Mali-G31 (~19 ms
 # at 1080p). Layer caching flattens the static layers (wallpaper, desktop, bars) so a moving
