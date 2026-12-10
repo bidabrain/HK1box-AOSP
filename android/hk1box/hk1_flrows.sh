@@ -11,6 +11,7 @@ FL=me.efesser.flauncher
 DIR=/data/data/$FL/app_flutter
 db=$DIR/db.sqlite
 SEEN=/data/vendor/hk1/flrows.seen
+GRID=/data/vendor/hk1/flgrid.done
 log() { /system/bin/log -t hk1_flrows "$*"; }
 mkdir -p /data/vendor/hk1
 [ -f "$SEEN" ] || : > "$SEEN"
@@ -40,9 +41,18 @@ fl_pass() {
   { cat "$SEEN"; for p in $added; do echo "$p"; done; } | while read -r p; do
     case " $(echo $listed) " in *" $p "*) echo "$p" ;; esac
   done | sort -u > "$SEEN.new" && mv "$SEEN.new" "$SEEN"
+  # Once, after FLauncher created its rows: show them as grids (all apps in view at once,
+  # 6 per line) instead of single side-scrolling rows. The user can change it back in
+  # FLauncher's settings; it is not set again.
+  grid=0
+  if [ ! -f "$GRID" ] && sqlite3 "$db" "SELECT 1 FROM categories LIMIT 1;" 2>/dev/null | grep -q 1; then
+    sql="$sql UPDATE categories SET type = 1;"
+    grid=1
+  fi
   [ -n "$sql" ] || return
   n=$(sqlite3 "$db" "$sql SELECT total_changes();" 2>/dev/null)
   [ -n "$n" ] && [ "$n" -ge 1 ] || return
+  [ "$grid" = 1 ] && : > "$GRID"
   # sqlite3 runs as root: give journal files it may have created back to the app
   chown "$(stat -c %u:%g "$db")" "$db"*
   chcon "$(stat -c %C "$db")" "$db"*
