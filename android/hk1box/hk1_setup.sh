@@ -34,6 +34,11 @@ wm set-ignore-orientation-request true
 locksettings set-disabled true
 settings put system screen_off_timeout 2147483647
 
+# Keep the HDMI refresh rate fixed: the display reports 50 Hz as an "alternative" rate of
+# 60 Hz, so the framework took 60 -> 50 Hz for 25/50 fps video as seamless, but on HDMI the
+# TV resyncs and the picture goes black for a second or two. 0 = never switch.
+settings put secure match_content_frame_rate 0
+
 # Mains-powered, no battery: the health HAL reports "no power source, level 0", so SystemUI
 # showed a critical (red, flashing) battery state. Report AC power and a full level instead
 # (until "dumpsys battery reset"), and keep the debug build's StrictMode screen flash off.
