@@ -49,13 +49,6 @@ service hk1_setup /vendor/bin/hk1_setup.sh
     oneshot
     disabled
 
-# Newly installed apps into FLauncher's rows (started by hk1_setup once it is done).
-service hk1_flrows /vendor/bin/hk1_flrows.sh
-    user root
-    group root
-    seclabel u:r:hk1:s0
-    disabled
-
 # Optional Wi-Fi auto-join (only if out/hk1-wifi.conf existed at build time).
 service hk1_wifi /vendor/bin/hk1_wifi.sh
     class late_start
@@ -79,9 +72,9 @@ on property:hk1.upload.enable=1
 on property:hk1.upload.enable=0
     stop hk1_upload
 
-# TV mode (FLauncher, remote-friendly) by default: set it once the persistent properties are
+# TV mode (Aerial, remote-friendly) by default: set it once the persistent properties are
 # loaded, before zygote starts, so the framework comes up in it on the very first boot.
-# The "切换模式" app (or hk1_setup, without FLauncher) changes it later.
+# The "切换模式" app (or hk1_setup, without a TV home app) changes it later.
 on property:ro.persistent_properties.ready=true
     setprop persist.sys.hk1.tv ${persist.sys.hk1.tv:-1}
 

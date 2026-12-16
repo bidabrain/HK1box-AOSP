@@ -16,7 +16,7 @@
 
 - **两种使用方式，可以切换**
   - 桌面模式：Smart Dock 任务栏，应用以窗口打开，用鼠标操作像电脑
-  - 电视模式：FLauncher 主页，应用全屏，用遥控器操作
+  - 电视模式：Aerial 主页（仿 Apple TV 的电视桌面），应用全屏，用遥控器操作
   - 切换方法：打开"切换模式"App，确认后重启
 - **硬件视频解码**：H.264 和 VP9 走 V4L2 有状态解码器加 Codec2，最高 1080p。视频画面由独立的 VD1 视频层显示
 - **遥控**
@@ -27,7 +27,7 @@
 - **启动方式**
   - TF 卡：一次性启动，不动 eMMC，用于测试和救砖
   - eMMC：装在原厂启动区之后，原厂 bootloader 保持不动
-- **预装应用**：Fennec 浏览器（已预设硬解和移动版网页）、BB Cast（默认输入法，用遥控器打拼音）、Fcitx5 输入法、Smart Dock、FLauncher。都是首次开机时作为普通应用安装，可以正常更新和卸载
+- **预装应用**：Fennec 浏览器（已预设硬解和移动版网页）、BB Cast（默认输入法，用遥控器打拼音）、Fcitx5 输入法、Smart Dock、Aerial 电视桌面。都是首次开机时作为普通应用安装，可以正常更新和卸载
 
 ## 手机遥控 App（`remote-app/`）
 
@@ -73,7 +73,7 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
    - Smart Dock
    - Fennec
    - Fcitx5
-   - FLauncher
+   - Aerial（`out/apk/aerial/aerial-standard.apk`，v2.32）
    - BB Cast（`out/apk/bbcast/bb-cast-1.1.2.apk`）
 2. **adb 公钥**：默认读取本机的 `~/.android/adbkey.pub`，让盒子从第一次开机就信任这台电脑。也可以用 `ADB_PUBKEY` 指定。
    - 给别人用的镜像（比如发布的线刷包）要加 `HK1_PUBLIC=1` 编译：不带公钥，也不带 Wi-Fi 配置。
@@ -102,7 +102,7 @@ HK1_STORAGE=tf HK1_OSD2=1 bash scripts/build_yukawa.sh
 - 基础代码：AOSP、[BayLibre yukawa](https://gitlab.baylibre.com/baylibre/amlogic/atv)、Linux 内核、U-Boot，各自沿用原有许可证。
 - 预装应用（不在本仓库内，编译时自行下载）：
   - [Smart Dock](https://github.com/axel358/smartdock)（GPL-3.0）
-  - [FLauncher](https://github.com/osrosal/flauncher)（GPL-3.0）
+  - [Aerial](https://github.com/pengchujin/aerial-tv)（MIT）
   - Fennec（MPL-2.0）
   - Fcitx5 Android（LGPL-2.1）
   - [BB Cast](https://github.com/imbbbbb/bb-cast)（[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)，只允许非商业使用）

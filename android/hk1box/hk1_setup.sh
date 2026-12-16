@@ -6,15 +6,19 @@ DOCK=cu.axel.smartdock
 log() { /system/bin/log -t hk1_setup "$*"; }
 
 # Desktop or TV mode (persist.sys.hk1.tv=1, chosen with the "切换模式" app, which reboots).
-# TV mode: FLauncher home, no dock, no freeform windows (apps open fullscreen), and the
+# TV mode: Aerial home, no dock, no freeform windows (apps open fullscreen), and the
 # framework drops the navigation bar. Desktop mode: Smart Dock and freeform windows.
 # TV mode is the default (init.hk1box.rc sets persist.sys.hk1.tv=1 when it is unset).
 TV=$(getprop persist.sys.hk1.tv)
+AERIAL=app.orchard.tv
 FLAUNCHER=me.efesser.flauncher
 PRE=/product/hk1/preinstall
-# (on the first boot FLauncher is not installed yet: it comes from $PRE further down)
-if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1 && [ ! -f "$PRE/FLauncher.pkg" ]; then
-  log "TV mode without FLauncher: back to desktop mode"
+# TV-mode home: Aerial (github.com/pengchujin/aerial-tv); FLauncher, the TV home of earlier
+# builds, if a box still has it and not Aerial.
+has_tv_home() { pm path "$AERIAL" >/dev/null 2>&1 || pm path "$FLAUNCHER" >/dev/null 2>&1; }
+# (on the first boot Aerial is not installed yet: it comes from $PRE further down)
+if [ "$TV" = 1 ] && ! has_tv_home && [ ! -f "$PRE/Aerial.pkg" ]; then
+  log "TV mode without a TV home app: back to desktop mode"
   setprop persist.sys.hk1.tv 0
   TV=0
   cmd role add-role-holder android.app.role.HOME "$DOCK" 0
@@ -171,7 +175,7 @@ fi
 
 # Bundled apps added to the ROM after a box was set up (the first-boot install above has
 # already run there): install each once, so an update brings them in; later uninstalls stick.
-for name in FLauncher; do
+for name in Aerial; do
   key=persist.hk1.pre.$(echo "$name" | tr 'A-Z' 'a-z')
   [ "$(getprop "$key")" = 1 ] && continue
   apk="$PRE/$name.pkg"
@@ -182,15 +186,17 @@ for name in FLauncher; do
   setprop "$key" 1
 done
 
-# Every boot (after the bundled apps are in): the home app of the mode, FLauncher in TV mode
+# Every boot (after the bundled apps are in): the home app of the mode, Aerial in TV mode
 # (the default), Smart Dock in desktop mode. As the preferred HOME activity: a home role
 # change alone (what the mode switch app does) loses to a preferred activity set earlier.
-if [ "$TV" = 1 ] && ! pm path "$FLAUNCHER" >/dev/null 2>&1; then
-  log "FLauncher is missing: desktop mode"
+if [ "$TV" = 1 ] && ! has_tv_home; then
+  log "no TV home app: desktop mode"
   setprop persist.sys.hk1.tv 0   # the framework follows at the next boot
   TV=0
 fi
-if [ "$TV" = 1 ]; then
+if [ "$TV" = 1 ] && pm path "$AERIAL" >/dev/null 2>&1; then
+  home="$AERIAL/.MainActivity"
+elif [ "$TV" = 1 ]; then
   home="$FLAUNCHER/.MainActivity"
 else
   home="$DOCK/.activities.LauncherActivity"
@@ -200,44 +206,4 @@ cmd package set-home-activity "$home" >/dev/null && log "home is $home"
 settings put global hk1_home_ready 1
 setprop persist.hk1.setup_done 1
 
-# FLauncher's app rows (its own database, created on its first start):
-#  - once: hide entries that make no sense there, through FLauncher's own "hidden" flag (they
-#    can be unhidden in FLauncher's settings): FLauncher itself (its one activity is both HOME
-#    and LEANBACK_LAUNCHER), Smart Dock (the desktop-mode home), WebView Browser Tester, and
-#    the phone-style apps of no use on a TV: Contacts, Calendar, Clock, Search, Gallery, Fcitx5's
-#    settings app (the Pinyin keyboard itself works without it).
-#  - apps it lists in no row (installed after its first start) are put into a row by
-#    hk1_flrows.sh, started at the end.
-db=/data/data/$FLAUNCHER/app_flutter/db.sqlite
-fl_listed() {
-  [ -n "$(sqlite3 "$db" "SELECT 1 FROM apps WHERE package_name = '$FLAUNCHER';" 2>/dev/null)" ]
-}
-# First boot in TV mode: FLauncher was installed just above, after the boot opened Smart Dock or
-# the home chooser. Bring it up and wait (up to a minute) until it has listed the apps, so the
-# rows below are fixed on this boot already.
-if [ "$TV" = 1 ] && [ "$(getprop persist.hk1.flauncher_selfhide)" != 1 ]; then
-  am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1
-  i=0
-  while [ $i -lt 30 ] && ! fl_listed; do sleep 2; i=$((i + 1)); done
-  sleep 2   # let it finish writing the whole list
-fi
-if [ -f "$db" ]; then
-  sql=""
-  [ "$(getprop persist.hk1.flauncher_selfhide)" = 1 ] || sql="UPDATE apps SET hidden = 1
-    WHERE package_name IN ('$FLAUNCHER', '$DOCK', 'org.chromium.webview_shell',
-      'com.android.contacts', 'com.android.calendar', 'com.android.deskclock',
-      'com.android.quicksearchbox', 'org.fcitx.fcitx5.android', 'com.android.gallery3d')
-      AND hidden = 0;"
-  [ -n "$sql" ] && n=$(sqlite3 "$db" "$sql SELECT total_changes();" 2>/dev/null) || n=""
-  if [ -n "$n" ] && [ "$n" -ge 1 ]; then
-    # sqlite3 runs as root: give journal files it may have created back to the app
-    chown "$(stat -c %u:%g "$db")" "$db"*
-    chcon "$(stat -c %C "$db")" "$db"*
-    am force-stop "$FLAUNCHER"   # reloads its rows; HOME restarts it in TV mode
-    log "FLauncher: $n app row change(s)"
-  fi
-  # the hide step counts as done once FLauncher has listed those apps at all
-  fl_listed && setprop persist.hk1.flauncher_selfhide 1
-fi
-start hk1_flrows
 log "done"

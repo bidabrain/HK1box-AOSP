@@ -53,17 +53,17 @@ cp "$SMARTDOCK_APK" hk1box/smartdock/SmartDock.apk
 # Apps installed as normal (updatable) user apps on first boot by hk1_setup.sh. Not system
 # apps: their JNI libs are compressed, so they could not run from /product.
 mkdir -p hk1box/preinstall
-# FLauncher: TV-mode home (github.com/osrosal/flauncher v2025.07.001, GPL-3.0).
+# Aerial: TV-mode home (github.com/pengchujin/aerial-tv v2.32, MIT).
 # BB Cast: the default keyboard, Pinyin with the remote (github.com/imbbbbb/bb-cast v1.1.2,
 # PolyForm Noncommercial 1.0.0: only in free, non-commercial images, with its license and notice).
 for a in "fennec_1610020_arm64.apk:Fennec.pkg" "fcitx5_112_arm64.apk:Fcitx5.pkg" \
-         "flauncher/flauncher-arm64-v8a-release.apk:FLauncher.pkg" \
+         "aerial/aerial-standard.apk:Aerial.pkg" \
          "bbcast/bb-cast-1.1.2.apk:BBCast.pkg"; do
   src="$REPO/out/apk/${a%%:*}"
   [ -s "$src" ] || { echo "missing $src (F-Droid / GitHub release)" >&2; exit 1; }
   cp "$src" "hk1box/preinstall/${a##*:}"
 done
-chmod 0755 hk1box/hk1_setup.sh hk1box/hk1_flrows.sh hk1box/hk1_wifi_ps.sh
+chmod 0755 hk1box/hk1_setup.sh hk1box/hk1_wifi_ps.sh
 if [ -s "$WIFI_CONF" ] && [ "${HK1_PUBLIC:-0}" != 1 ]; then
   # shellcheck disable=SC1090
   . <(tr -d '\r' < "$WIFI_CONF")   # tolerate a file saved by Windows Notepad (CRLF)
@@ -159,12 +159,11 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/init.hk1box.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.hk1box.rc \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_wifi.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_setup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_setup.sh \\\n"
-      "    $(LOCAL_PATH)/hk1box/hk1_flrows.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_flrows.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/hk1_wifi_ps.sh:$(TARGET_COPY_OUT_VENDOR)/bin/hk1_wifi_ps.sh \\\n"
       "    $(LOCAL_PATH)/hk1box/ir/Vendor_1d6b_Product_4b31.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/Vendor_1d6b_Product_4b31.kl \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fennec.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fennec.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/Fcitx5.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Fcitx5.pkg \\\n"
-      "    $(LOCAL_PATH)/hk1box/preinstall/FLauncher.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/FLauncher.pkg \\\n"
+      "    $(LOCAL_PATH)/hk1box/preinstall/Aerial.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/Aerial.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/preinstall/BBCast.pkg:$(TARGET_COPY_OUT_PRODUCT)/hk1/preinstall/BBCast.pkg \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/user.js:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/user.js \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.xml \\\n"
@@ -912,7 +911,7 @@ patch("compositor/DrmKmsPlan.cpp", r'''    /* Skip unsupported planes */
 patch("compositor/DrmKmsPlan.cpp", '#include "DrmKmsPlan.h"\n', '#include "DrmKmsPlan.h"\n\n#include <drm/drm_fourcc.h>\n')
 PY
 fi
-# TV mode: no status bar either. FLauncher shows the clock and Wi-Fi itself, and the bar's
+# TV mode: no status bar either. The TV home (Aerial) shows the clock and Wi-Fi itself, and the bar's
 # icons are no use with a remote. Every status bar height (SystemUI's window, its insets,
 # WindowManager's) comes from SystemBarUtils, so a height of 0 there removes the bar and the
 # strip it reserved. Like the navigation bar, it follows the mode at boot (the mode switch
@@ -1119,7 +1118,7 @@ open(p, "w").write(s.replace(old, """        // HK1 Box: keep the layout's focus
 PY
 
 # First boot: Provision (the setup "wizard", itself the first home) finished at once, before
-# hk1_setup had installed FLauncher and made it the home app, so Android showed its "choose a
+# hk1_setup had installed the TV home (now Aerial) and made it the home app, so Android showed its "choose a
 # home app" dialog (Launcher3 and Smart Dock both qualify) until hk1_setup's choice took over.
 # Provision now waits on a black screen until hk1_setup reports the home app is set (global
 # setting hk1_home_ready), at most two minutes.
