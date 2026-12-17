@@ -6,10 +6,17 @@
 
 ## 下载
 
-- **USB 线刷包**：[最新版](https://github.com/bidabrain/HK1box-AOSP/releases/latest)，下载 `hk1box-aosp14-usbburn.zip`（约 1 GB）。
-  - 解压后用 Amlogic USB Burning Tool 刷入，步骤见 Release 页面的说明。
-  - 只适用于 HK1 Box（S905X3），eMMC 至少 8 GB。刷机会清空 eMMC。
-  - 可以用同一页的 `SHA256SUMS` 校验文件是否完整。
+- **USB 线刷包**：[最新版](https://github.com/bidabrain/HK1box-AOSP/releases/latest)（当前 v1.3），下载 `hk1box-aosp14-usbburn.zip`（约 980 MB）。
+  - v1.3 更新：电视模式主页换成 Aerial，选中的应用有明显的高亮框；播放 25/50 帧视频时不再切换 HDMI 刷新率，不会黑屏一下。各版本的改动见 [Releases](https://github.com/bidabrain/HK1box-AOSP/releases)。
+  - 刷机步骤简述：
+    1. 解压得到 `hk1box-aosp14-usbburn.img`，用 Amlogic USB Burning Tool（v2.x 或 v3.x）"导入烧录包"。
+    2. 选项保持默认："擦除 flash"勾选，"擦除 bootloader"不勾。
+    3. 盒子断电，用双公头 USB 线连接电脑；按住 AV 孔里的复位键再通电，工具识别后点"开始"。
+    4. 刷完断开 USB 线重新通电。第一次开机要建分区、装预装应用，需要几分钟。
+  - 详细说明见 Release 页面。
+  - 只适用于 HK1 Box（S905X3），eMMC 至少 8 GB。刷机会清空 eMMC，原厂 bootloader 保持不动，可以随时刷回原厂或 SlimBOX 固件。
+  - 可以用同一页的 `SHA256SUMS` 校验 zip 和解压后的 img 是否完整。
+  - 从旧版本升级也要整包重刷，数据不会保留。
 - **手机遥控 App**：见[下面](#手机遥控-appremote-app)。
 
 ## 功能
