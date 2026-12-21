@@ -1,0 +1,12 @@
+// HK1 Box "待机": one click puts the box to sleep, like the remote's power key (the display
+// goes off and the TV loses the signal). Its "关机或重启" shortcut opens the system power menu.
+// Platform-signed for DEVICE_POWER (goToSleep) and INTERNAL_SYSTEM_WINDOW (showGlobalActions).
+android_app {
+    name: "HK1Standby",
+    srcs: ["app/src/**/*.java"],
+    manifest: "app/AndroidManifest.xml",
+    resource_dirs: ["app/res"],
+    platform_apis: true,
+    certificate: "platform",
+    system_ext_specific: true,
+}

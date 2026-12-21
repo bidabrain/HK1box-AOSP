@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press / right-click on the icon: the system power menu (power off, restart). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="power_menu"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/power_menu">
+        <intent
+            android:action="com.hk1box.standby.POWER_MENU"
+            android:targetPackage="com.hk1box.standby"
+            android:targetClass="com.hk1box.standby.StandbyActivity" />
+    </shortcut>
+</shortcuts>

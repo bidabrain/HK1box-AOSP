@@ -170,8 +170,9 @@ patch("device.mk", "# BT and Wifi FW\n",
       "    $(LOCAL_PATH)/hk1box/fennec/fenix.onboarding.xml:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix.onboarding.xml \\\n"
       "    $(LOCAL_PATH)/hk1box/fennec/fenix_preferences.preferences_pb:$(TARGET_COPY_OUT_PRODUCT)/hk1/fennec/fenix_preferences.preferences_pb \\\n"
       "    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml\n"
-      "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app, mode switch\n"
-      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap hk1_vfd SmartDock hk1_upload HK1Upload HK1ModeSwitch\n"
+      "# IR remote daemon + keymap, Smart Dock desktop, LAN upload daemon + app, mode switch,\n"
+      "# standby (a power key for the mouse)\n"
+      "PRODUCT_PACKAGES += hk1_ir hk1_ir.keymap hk1_vfd SmartDock hk1_upload HK1Upload HK1ModeSwitch HK1Standby\n"
       "endif\n")
 
 # Desktop density: sw720dp on 1080p so apps (WeChat) treat the box as a tablet.
