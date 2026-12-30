@@ -6,8 +6,8 @@
 
 ## 下载
 
-- **USB 线刷包**：[最新版](https://github.com/bidabrain/HK1box-AOSP/releases/latest)（当前 v1.4），下载 `hk1box-aosp14-usbburn.zip`（约 980 MB）。
-  - v1.4 更新：新增"待机"App，用鼠标点一下就能让盒子待机，右键可以关机或重启。各版本的改动见 [Releases](https://github.com/bidabrain/HK1box-AOSP/releases)。
+- **USB 线刷包**：[最新版](https://github.com/bidabrain/HK1box-AOSP/releases/latest)（当前 v1.5），下载 `hk1box-aosp14-usbburn.zip`（约 980 MB）。
+  - v1.5 更新：修复切换到桌面模式后，电视桌面 Aerial 仍会自动启动并留在任务栏的问题。各版本的改动见 [Releases](https://github.com/bidabrain/HK1box-AOSP/releases)。
   - 刷机步骤简述：
     1. 解压得到 `hk1box-aosp14-usbburn.img`，用 Amlogic USB Burning Tool（v2.x 或 v3.x）"导入烧录包"。
     2. 选项保持默认："擦除 flash"勾选，"擦除 bootloader"不勾。
