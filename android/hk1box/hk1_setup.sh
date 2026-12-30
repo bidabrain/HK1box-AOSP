@@ -194,6 +194,13 @@ if [ "$TV" = 1 ] && ! has_tv_home; then
   setprop persist.sys.hk1.tv 0   # the framework follows at the next boot
   TV=0
 fi
+# The TV home apps only run in TV mode: Aerial also starts itself at boot (BOOT_COMPLETED), and
+# stayed in the desktop's task list. Enable them before one is made the home app.
+if [ "$TV" = 1 ]; then
+  for p in "$AERIAL" "$FLAUNCHER"; do
+    pm path "$p" >/dev/null 2>&1 && pm enable --user 0 "$p" >/dev/null 2>&1
+  done
+fi
 if [ "$TV" = 1 ] && pm path "$AERIAL" >/dev/null 2>&1; then
   home="$AERIAL/.MainActivity"
 elif [ "$TV" = 1 ]; then
@@ -202,6 +209,12 @@ else
   home="$DOCK/.activities.LauncherActivity"
 fi
 cmd package set-home-activity "$home" >/dev/null && log "home is $home"
+if [ "$TV" != 1 ]; then
+  for p in "$AERIAL" "$FLAUNCHER"; do
+    pm path "$p" >/dev/null 2>&1 && pm disable-user --user 0 "$p" >/dev/null 2>&1 &&
+      log "desktop mode: $p disabled"
+  done
+fi
 # First boot: Provision waits for this before it leaves (no "choose a home app" dialog).
 settings put global hk1_home_ready 1
 setprop persist.hk1.setup_done 1

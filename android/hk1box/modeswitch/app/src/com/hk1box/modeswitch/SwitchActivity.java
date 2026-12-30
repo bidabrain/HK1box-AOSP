@@ -20,7 +20,8 @@ import android.widget.Toast;
  * "切换模式": asks for confirmation, then switches between the desktop mode (Smart Dock home,
  * dock bar, freeform windows) and TV mode (Aerial home, fullscreen apps, no dock or
  * navigation bar), and reboots. The navigation bar is only decided at boot (DisplayPolicy),
- * hence the reboot; hk1_setup.sh re-applies the same settings on every boot.
+ * hence the reboot; hk1_setup.sh re-applies the same settings on every boot. The TV home app is
+ * disabled in desktop mode, or it would start at boot and stay in the dock's task list.
  */
 public class SwitchActivity extends Activity {
     private static final String TAG = "HK1ModeSwitch";
@@ -76,11 +77,27 @@ public class SwitchActivity extends Activity {
                 toTv ? 0 : 1);
         setDockService(cr, !toTv);
         String home = toTv ? tvHome : DOCK;
+        // Before the role change: a disabled app cannot become the home app.
+        if (toTv) setEnabled(ctx, tvHome, true);
         ctx.getSystemService(RoleManager.class).addRoleHolderAsUser(RoleManager.ROLE_HOME, home, 0,
                 Process.myUserHandle(), ctx.getMainExecutor(), ok -> {
                     if (!ok) Log.w(TAG, "could not make " + home + " the home app");
+                    // Only once Smart Dock is the home app, so there always is one.
+                    if (ok && !toTv && tvHome != null) setEnabled(ctx, tvHome, false);
                     ctx.getSystemService(PowerManager.class).reboot(null);
                 });
+    }
+
+    private static void setEnabled(Context ctx, String pkg, boolean on) {
+        try {
+            // SYNCHRONOUS: on disk before the reboot.
+            ctx.getPackageManager().setApplicationEnabledSetting(pkg,
+                    on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            : PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+                    PackageManager.SYNCHRONOUS);
+        } catch (RuntimeException e) {
+            Log.w(TAG, (on ? "enable " : "disable ") + pkg, e);  // hk1_setup.sh does it at boot
+        }
     }
 
     /** Smart Dock's bar is its accessibility service: add or remove it. */
