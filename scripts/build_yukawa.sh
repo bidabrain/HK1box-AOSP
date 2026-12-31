@@ -27,6 +27,16 @@ cd "$AOSP" || exit 1
 source build/envsetup.sh
 lunch "yukawa-$VARIANT" || lunch "yukawa-trunk_staging-$VARIANT" || exit 1
 
+# An earlier private build leaves its adb key (with user@host) in the output tree, and an
+# incremental build packs it into boot.img's recovery ramdisk again: drop it and what holds it.
+if [ "${HK1_PUBLIC:-0}" = 1 ]; then
+  for k in "$ANDROID_PRODUCT_OUT"/{recovery/root,root,system/etc/security}/adb_keys; do
+    [ -e "$k" ] || continue
+    echo "public build: removing stale $k"
+    rm -f "$k" "$ANDROID_PRODUCT_OUT"/{ramdisk-recovery,boot,ramdisk-debug,boot-debug,ramdisk-test-harness,boot-test-harness}.img
+  done
+fi
+
 echo "== build start $(date), log $LOG ==" | tee "$LOG"
 start=$(date +%s)
 m -j"$(nproc)" "$@" 2>&1 | tee -a "$LOG"
